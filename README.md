@@ -3,6 +3,8 @@
 Inoffizielle Home-Assistant-Integration für das Benutzerkonto der
 Stadtbibliothek Mönchengladbach im Axiell-Arena-Katalog.
 
+[![Repository in HACS hinzufügen](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=Eibelucas&repository=stadtbibliothek-moenchengladbach-ha&category=integration)
+
 ## Funktionen
 
 - Anzahl ausgeliehener Medien
@@ -19,6 +21,7 @@ Stadtbibliothek Mönchengladbach im Axiell-Arena-Katalog.
 - Manueller Button zum sofortigen Aktualisieren aller Bibliotheksdaten
 - Fälligkeitserinnerungen als Home-Assistant-Benachrichtigung
 - Stündliche Aktualisierung oder täglich um 23:00 Uhr
+- Frei auswählbare Standorte, die bei Verfügbarkeiten ignoriert werden
 
 ## Installation über HACS
 

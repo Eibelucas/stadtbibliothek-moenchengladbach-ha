@@ -12,11 +12,13 @@ import voluptuous as vol
 
 from .api import LibraryAuthenticationError, LibraryClient, LibraryConnectionError
 from .const import (
+    CONF_EXCLUDED_BRANCHES,
     CONF_REMINDER_DAYS,
     CONF_UPDATE_MODE,
     DEFAULT_REMINDER_DAYS,
     DEFAULT_UPDATE_MODE,
     DOMAIN,
+    LIBRARY_BRANCHES,
     UPDATE_DAILY,
     UPDATE_HOURLY,
 )
@@ -83,6 +85,9 @@ class LibraryOptionsFlow(OptionsFlow):
         reminder_days = self.config_entry.options.get(
             CONF_REMINDER_DAYS, DEFAULT_REMINDER_DAYS
         )
+        excluded_branches = self.config_entry.options.get(
+            CONF_EXCLUDED_BRANCHES, []
+        )
         schema = vol.Schema(
             {
                 vol.Required(CONF_UPDATE_MODE, default=current): selector.SelectSelector(
@@ -100,6 +105,14 @@ class LibraryOptionsFlow(OptionsFlow):
                         step=1,
                         mode=selector.NumberSelectorMode.BOX,
                         unit_of_measurement="Tage",
+                    )
+                ),
+                vol.Required(
+                    CONF_EXCLUDED_BRANCHES, default=excluded_branches
+                ): selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=LIBRARY_BRANCHES,
+                        multiple=True,
                     )
                 ),
             }

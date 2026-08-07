@@ -25,7 +25,8 @@
         "title": "Aktualisierung",
         "data": {
           "update_mode": "Aktualisierungsrate",
-          "reminder_days": "Erinnerung vor Fälligkeit"
+          "reminder_days": "Erinnerung vor Fälligkeit",
+          "excluded_branches": "Ausgeschlossene Standorte"
         }
       }
     }

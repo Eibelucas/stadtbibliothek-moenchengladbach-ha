@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.1 - 2026-08-07
+
+### Hinzugefügt
+
+- Mehrfachauswahl `Ausgeschlossene Standorte` in den Integrationsoptionen.
+- Verfügbarkeitsmeldungen berücksichtigen nur nicht ausgeschlossene Standorte.
+- Direkter My-Home-Assistant-Button zum Hinzufügen des Repositorys in HACS.
+
+Standardmäßig ist kein Standort ausgeschlossen.
+
 ## 0.3.0 - 2026-08-07
 
 ### Hinzugefügt

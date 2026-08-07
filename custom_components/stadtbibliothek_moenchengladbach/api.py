@@ -13,7 +13,7 @@ from aiohttp import ClientError, ClientSession
 from bs4 import BeautifulSoup, Tag
 from yarl import URL
 
-from .const import BASE_URL
+from .const import BASE_URL, LIBRARY_BRANCH_MARKERS
 
 
 class LibraryError(Exception):
@@ -120,10 +120,17 @@ class LibraryAccount:
 class LibraryClient:
     """Read an authenticated Axiell Arena account."""
 
-    def __init__(self, session: ClientSession, username: str, password: str) -> None:
+    def __init__(
+        self,
+        session: ClientSession,
+        username: str,
+        password: str,
+        excluded_branches: set[str] | None = None,
+    ) -> None:
         self._session = session
         self._username = username
         self._password = password
+        self._excluded_branches = set(excluded_branches or set())
 
     async def async_get_account(self) -> LibraryAccount:
         """Log in when necessary and return current account data."""
@@ -495,8 +502,7 @@ class LibraryClient:
             )
         return items
 
-    @classmethod
-    def _parse_wishlist(cls, soup: BeautifulSoup) -> list[LibraryWishlistItem]:
+    def _parse_wishlist(self, soup: BeautifulSoup) -> list[LibraryWishlistItem]:
         containers = soup.select(
             "div.arena-library-record, article.arena-library-record, "
             "div[class*='media-list'] div[class*='record']"
@@ -511,7 +517,7 @@ class LibraryClient:
             if title_node is None:
                 continue
             title = title_node.get_text(" ", strip=True)
-            record_id = cls._text(item, "span.arena-record-id")
+            record_id = self._text(item, "span.arena-record-id")
             detail_link = item.select_one(
                 "div.arena-record-title a[href], a.arena-record-title[href], "
                 "a[href*='recordId'], a[href*='record-id']"
@@ -527,14 +533,14 @@ class LibraryClient:
             if key in seen:
                 continue
             seen.add(key)
-            available, availability_text = cls._parse_availability(item)
+            available, availability_text = self._parse_availability(item)
             items.append(
                 LibraryWishlistItem(
                     key=key,
                     record_id=record_id,
                     title=title,
-                    author=cls._value(item, "div.arena-record-author"),
-                    media_type=cls._value(item, "div.arena-record-media"),
+                    author=self._value(item, "div.arena-record-author"),
+                    media_type=self._value(item, "div.arena-record-media"),
                     detail_url=detail_url,
                     available=available,
                     availability_text=availability_text,
@@ -555,12 +561,29 @@ class LibraryClient:
             )
         )
 
-    @classmethod
-    def _parse_availability(cls, parent: Tag | BeautifulSoup) -> tuple[bool | None, str | None]:
+    def _parse_availability(
+        self, parent: Tag | BeautifulSoup
+    ) -> tuple[bool | None, str | None]:
         nodes = parent.select(
             "[class*='availability'], [class*='available'], "
             "[class*='holding-status'], [class*='item-status']"
         )
+        if self._excluded_branches:
+            filtered_nodes: list[Tag] = []
+            for node in nodes:
+                context = self._availability_context(node)
+                context_text = re.sub(
+                    r"\s+", " ", context.get_text(" ", strip=True)
+                ).casefold()
+                detected = {
+                    branch
+                    for branch, markers in LIBRARY_BRANCH_MARKERS.items()
+                    if any(marker in context_text for marker in markers)
+                }
+                if not detected or detected & self._excluded_branches:
+                    continue
+                filtered_nodes.append(node)
+            nodes = filtered_nodes
         text = " ".join(node.get_text(" ", strip=True) for node in nodes).strip()
         if not text:
             return None, None
@@ -595,6 +618,22 @@ class LibraryClient:
         ):
             return False, text[:500]
         return None, text[:500]
+
+    @staticmethod
+    def _availability_context(node: Tag) -> Tag:
+        """Return the closest branch-specific holding container."""
+        if row := node.find_parent(["tr", "li"]):
+            return row
+        for parent in node.parents:
+            if not isinstance(parent, Tag):
+                continue
+            classes = " ".join(parent.get("class", [])).casefold()
+            if any(
+                value in classes
+                for value in ("holding-item", "holding-row", "copy")
+            ):
+                return parent
+        return node
 
     @classmethod
     def _parse_fee_items(cls, soup: BeautifulSoup) -> list[LibraryFee]:
