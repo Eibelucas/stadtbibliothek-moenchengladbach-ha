@@ -1,0 +1,325 @@
+"""Sensors for Stadtbibliothek Mönchengladbach."""
+
+from __future__ import annotations
+
+from decimal import Decimal
+
+from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import CURRENCY_EURO
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
+from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.update_coordinator import CoordinatorEntity
+
+from .api import LibraryLoan, LibraryReservation
+from .const import DOMAIN
+from .coordinator import LibraryCoordinator
+
+
+async def async_setup_entry(
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    async_add_entities: AddEntitiesCallback,
+) -> None:
+    """Set up account and per-medium sensors."""
+    coordinator: LibraryCoordinator = hass.data[DOMAIN][entry.entry_id]
+    known_loans: set[str] = set()
+    known_reservations: set[str] = set()
+
+    def add_dynamic_entities() -> None:
+        if coordinator.data is None:
+            return
+        new_loans = [
+            loan for loan in coordinator.data.loans if loan.key not in known_loans
+        ]
+        new_reservations = [
+            reservation
+            for reservation in coordinator.data.reservations
+            if reservation.key not in known_reservations
+        ]
+        entities = [
+            LibraryLoanSensor(coordinator, entry, loan) for loan in new_loans
+        ]
+        entities.extend(
+            LibraryReservationSensor(coordinator, entry, reservation)
+            for reservation in new_reservations
+        )
+        if entities:
+            known_loans.update(loan.key for loan in new_loans)
+            known_reservations.update(
+                reservation.key for reservation in new_reservations
+            )
+            async_add_entities(
+                entities
+            )
+
+    async_add_entities(
+        [
+            LibraryLoanCountSensor(coordinator, entry),
+            LibraryNextDueSensor(coordinator, entry),
+            LibraryFeesSensor(coordinator, entry),
+            LibraryReservationCountSensor(coordinator, entry),
+            LibraryReadyReservationCountSensor(coordinator, entry),
+            LibraryMembershipExpirySensor(coordinator, entry),
+            LibraryHistorySensor(coordinator, entry),
+        ]
+    )
+    add_dynamic_entities()
+    entry.async_on_unload(coordinator.async_add_listener(add_dynamic_entities))
+
+
+class LibraryEntity(CoordinatorEntity[LibraryCoordinator], SensorEntity):
+    """Base library sensor."""
+
+    _attr_has_entity_name = True
+
+    def __init__(self, coordinator: LibraryCoordinator, entry: ConfigEntry) -> None:
+        super().__init__(coordinator)
+        self._entry = entry
+        self._attr_device_info = DeviceInfo(
+            entry_type=DeviceEntryType.SERVICE,
+            identifiers={(DOMAIN, entry.entry_id)},
+            name="Stadtbibliothek Mönchengladbach",
+            manufacturer="Axiell",
+            configuration_url="https://moenchengladbach.arena.axiell.de/protected/my-account/overview",
+        )
+
+
+class LibraryLoanCountSensor(LibraryEntity):
+    """Number of checked-out media."""
+
+    _attr_translation_key = "loan_count"
+    _attr_icon = "mdi:bookshelf"
+
+    def __init__(self, coordinator: LibraryCoordinator, entry: ConfigEntry) -> None:
+        super().__init__(coordinator, entry)
+        self._attr_unique_id = f"{entry.entry_id}_loan_count"
+
+    @property
+    def native_value(self) -> int:
+        return len(self.coordinator.data.loans)
+
+
+class LibraryNextDueSensor(LibraryEntity):
+    """Earliest due date."""
+
+    _attr_translation_key = "next_due_date"
+    _attr_device_class = SensorDeviceClass.DATE
+    _attr_icon = "mdi:calendar-alert"
+
+    def __init__(self, coordinator: LibraryCoordinator, entry: ConfigEntry) -> None:
+        super().__init__(coordinator, entry)
+        self._attr_unique_id = f"{entry.entry_id}_next_due_date"
+
+    @property
+    def native_value(self):
+        return self.coordinator.data.next_due_date
+
+
+class LibraryFeesSensor(LibraryEntity):
+    """Current unpaid library fees."""
+
+    _attr_translation_key = "fees"
+    _attr_device_class = SensorDeviceClass.MONETARY
+    _attr_native_unit_of_measurement = CURRENCY_EURO
+    _attr_icon = "mdi:cash"
+
+    def __init__(self, coordinator: LibraryCoordinator, entry: ConfigEntry) -> None:
+        super().__init__(coordinator, entry)
+        self._attr_unique_id = f"{entry.entry_id}_fees"
+
+    @property
+    def native_value(self) -> Decimal:
+        return self.coordinator.data.fees
+
+    @property
+    def extra_state_attributes(self):
+        return {
+            "items": [
+                {
+                    "description": item.description,
+                    "amount": str(item.amount),
+                    "date": item.fee_date.isoformat() if item.fee_date else None,
+                }
+                for item in self.coordinator.data.fee_items
+            ]
+        }
+
+
+class LibraryReservationCountSensor(LibraryEntity):
+    """Number of active reservations."""
+
+    _attr_translation_key = "reservation_count"
+    _attr_icon = "mdi:book-marker"
+
+    def __init__(self, coordinator: LibraryCoordinator, entry: ConfigEntry) -> None:
+        super().__init__(coordinator, entry)
+        self._attr_unique_id = f"{entry.entry_id}_reservation_count"
+
+    @property
+    def native_value(self) -> int:
+        return len(self.coordinator.data.reservations)
+
+
+class LibraryReadyReservationCountSensor(LibraryEntity):
+    """Number of reservations ready for pickup."""
+
+    _attr_translation_key = "ready_reservation_count"
+    _attr_icon = "mdi:book-check"
+
+    def __init__(self, coordinator: LibraryCoordinator, entry: ConfigEntry) -> None:
+        super().__init__(coordinator, entry)
+        self._attr_unique_id = f"{entry.entry_id}_ready_reservation_count"
+
+    @property
+    def native_value(self) -> int:
+        return sum(reservation.ready for reservation in self.coordinator.data.reservations)
+
+
+class LibraryMembershipExpirySensor(LibraryEntity):
+    """Library membership expiry date."""
+
+    _attr_translation_key = "membership_expiry"
+    _attr_device_class = SensorDeviceClass.DATE
+    _attr_icon = "mdi:card-account-details-clock"
+
+    def __init__(self, coordinator: LibraryCoordinator, entry: ConfigEntry) -> None:
+        super().__init__(coordinator, entry)
+        self._attr_unique_id = f"{entry.entry_id}_membership_expiry"
+
+    @property
+    def native_value(self):
+        return self.coordinator.data.membership_expiry
+
+
+class LibraryHistorySensor(LibraryEntity):
+    """Summary of the loan history."""
+
+    _attr_translation_key = "history"
+    _attr_icon = "mdi:history"
+
+    def __init__(self, coordinator: LibraryCoordinator, entry: ConfigEntry) -> None:
+        super().__init__(coordinator, entry)
+        self._attr_unique_id = f"{entry.entry_id}_history"
+
+    @property
+    def native_value(self) -> int:
+        return len(self.coordinator.data.history)
+
+    @property
+    def extra_state_attributes(self):
+        return {
+            "recent_items": [
+                {
+                    "title": item.title,
+                    "author": item.author,
+                    "loan_date": item.loan_date.isoformat() if item.loan_date else None,
+                    "return_date": (
+                        item.return_date.isoformat() if item.return_date else None
+                    ),
+                }
+                for item in self.coordinator.data.history[:20]
+            ]
+        }
+
+
+class LibraryLoanSensor(LibraryEntity):
+    """Due-date sensor for one checked-out medium."""
+
+    _attr_device_class = SensorDeviceClass.DATE
+    _attr_icon = "mdi:book-clock"
+
+    def __init__(
+        self, coordinator: LibraryCoordinator, entry: ConfigEntry, loan: LibraryLoan
+    ) -> None:
+        super().__init__(coordinator, entry)
+        self._loan_key = loan.key
+        self._attr_unique_id = f"{entry.entry_id}_loan_{loan.key}"
+        self._attr_name = loan.title
+
+    @property
+    def available(self) -> bool:
+        return super().available and self._loan is not None
+
+    @property
+    def native_value(self):
+        return self._loan.due_date if self._loan is not None else None
+
+    @property
+    def extra_state_attributes(self):
+        loan = self._loan
+        if loan is None:
+            return {}
+        return {
+            "author": loan.author,
+            "media_type": loan.media_type,
+            "year": loan.year,
+            "loan_date": loan.loan_date,
+            "renewable": loan.renewable,
+            "record_id": loan.record_id,
+        }
+
+    @property
+    def _loan(self) -> LibraryLoan | None:
+        return next(
+            (loan for loan in self.coordinator.data.loans if loan.key == self._loan_key),
+            None,
+        )
+
+
+class LibraryReservationSensor(LibraryEntity):
+    """Status sensor for one reserved medium."""
+
+    _attr_icon = "mdi:book-marker-outline"
+
+    def __init__(
+        self,
+        coordinator: LibraryCoordinator,
+        entry: ConfigEntry,
+        reservation: LibraryReservation,
+    ) -> None:
+        super().__init__(coordinator, entry)
+        self._reservation_key = reservation.key
+        self._attr_unique_id = f"{entry.entry_id}_reservation_{reservation.key}"
+        self._attr_name = f"Reservierung {reservation.title}"
+
+    @property
+    def available(self) -> bool:
+        return super().available and self._reservation is not None
+
+    @property
+    def native_value(self) -> str | None:
+        reservation = self._reservation
+        if reservation is None:
+            return None
+        return "abholbereit" if reservation.ready else "wartend"
+
+    @property
+    def extra_state_attributes(self):
+        reservation = self._reservation
+        if reservation is None:
+            return {}
+        return {
+            "title": reservation.title,
+            "author": reservation.author,
+            "media_type": reservation.media_type,
+            "year": reservation.year,
+            "created_date": reservation.created_date,
+            "expiry_date": reservation.expiry_date,
+            "pickup_date": reservation.pickup_date,
+            "pickup_library": reservation.pickup_library,
+            "queue_number": reservation.queue_number,
+            "record_id": reservation.record_id,
+        }
+
+    @property
+    def _reservation(self) -> LibraryReservation | None:
+        return next(
+            (
+                reservation
+                for reservation in self.coordinator.data.reservations
+                if reservation.key == self._reservation_key
+            ),
+            None,
+        )

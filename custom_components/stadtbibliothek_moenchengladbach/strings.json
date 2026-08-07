@@ -1,0 +1,66 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Stadtbibliothek Mönchengladbach",
+        "description": "Melde dich mit deiner Ausweisnummer und deinem Passwort an.",
+        "data": {
+          "username": "Ausweisnummer",
+          "password": "Passwort oder PIN"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Die Stadtbibliothek ist nicht erreichbar.",
+      "invalid_auth": "Ausweisnummer oder Passwort ist ungültig.",
+      "unknown": "Unerwarteter Fehler. Details stehen im Protokoll."
+    },
+    "abort": {
+      "already_configured": "Dieses Bibliothekskonto ist bereits eingerichtet."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Aktualisierung",
+        "data": {
+          "update_mode": "Aktualisierungsrate",
+          "reminder_days": "Erinnerung vor Fälligkeit"
+        }
+      }
+    }
+  },
+  "selector": {
+    "update_mode": {
+      "options": {
+        "hourly": "Stündlich",
+        "daily": "Einmal täglich um 23:00 Uhr"
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "loan_count": {
+        "name": "Ausleihen Anzahl"
+      },
+      "next_due_date": {
+        "name": "Nächste Fälligkeit"
+      },
+      "fees": {
+        "name": "Offene Gebühren"
+      },
+      "reservation_count": {
+        "name": "Reservierungen Anzahl"
+      },
+      "ready_reservation_count": {
+        "name": "Abholbereite Medien"
+      },
+      "membership_expiry": {
+        "name": "Ausweis gültig bis"
+      },
+      "history": {
+        "name": "Ausleihhistorie"
+      }
+    }
+  }
+}

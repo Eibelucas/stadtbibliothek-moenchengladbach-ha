@@ -1,0 +1,43 @@
+# Stadtbibliothek Mönchengladbach für Home Assistant
+
+Inoffizielle Home-Assistant-Integration für das Benutzerkonto der
+Stadtbibliothek Mönchengladbach im Axiell-Arena-Katalog.
+
+## Funktionen
+
+- Anzahl ausgeliehener Medien
+- Nächste Fälligkeit
+- Eigene Entität pro ausgeliehenem Medium
+- Offene Gebühren mit Aufschlüsselung
+- Reservierungen und abholbereite Medien
+- Eigene Entität pro Reservierung
+- Ausleihhistorie
+- Ausweis-Gültigkeit, sofern Axiell sie bereitstellt
+- Manuelle Verlängerungsbuttons für verlängerbare Medien
+- Fälligkeitserinnerungen als Home-Assistant-Benachrichtigung
+- Stündliche Aktualisierung oder täglich um 23:00 Uhr
+
+## Installation über HACS
+
+1. Öffne HACS und wähle **Integrationen**.
+2. Öffne das Menü und wähle **Benutzerdefinierte Repositories**.
+3. Trage die URL dieses Repositorys ein und wähle die Kategorie **Integration**.
+4. Installiere **Stadtbibliothek Mönchengladbach**.
+5. Starte Home Assistant neu.
+6. Öffne **Einstellungen > Geräte & Dienste > Integration hinzufügen**.
+7. Suche nach **Stadtbibliothek Mönchengladbach** und melde dich mit
+   Ausweisnummer und Passwort oder PIN an.
+
+## Datenschutz
+
+Ausweisnummer und Passwort werden ausschließlich im Home-Assistant-
+Konfigurationseintrag gespeichert und direkt für die Anmeldung am offiziellen
+Axiell-Arena-Katalog verwendet. Im Quellcode und in Protokollmeldungen werden
+keine Zugangsdaten hinterlegt.
+
+## Hinweise
+
+Diese Integration ist weder von der Stadtbibliothek Mönchengladbach noch von
+Axiell entwickelt oder unterstützt. Änderungen am Webportal können einzelne
+Funktionen beeinträchtigen. Verlängerungen werden nur durch einen manuellen
+Knopfdruck ausgelöst.

@@ -1,0 +1,105 @@
+"""Stadtbibliothek Mönchengladbach integration."""
+
+from __future__ import annotations
+
+from homeassistant.components import persistent_notification
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.event import async_track_time_change
+from homeassistant.util import dt as dt_util
+
+from .api import LibraryClient
+from .const import (
+    CONF_UPDATE_MODE,
+    CONF_REMINDER_DAYS,
+    DAILY_UPDATE_HOUR,
+    DEFAULT_REMINDER_DAYS,
+    DEFAULT_UPDATE_MODE,
+    DOMAIN,
+    PLATFORMS,
+    UPDATE_DAILY,
+)
+from .coordinator import LibraryCoordinator
+
+
+async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    """Set up the integration from a config entry."""
+    client = LibraryClient(
+        async_get_clientsession(hass),
+        entry.data[CONF_USERNAME],
+        entry.data[CONF_PASSWORD],
+    )
+    coordinator = LibraryCoordinator(hass, entry, client)
+    await coordinator.async_config_entry_first_refresh()
+
+    hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator
+    entry.async_on_unload(entry.add_update_listener(async_reload_entry))
+
+    notification_ids: set[str] = set()
+
+    def update_reminders() -> None:
+        """Create one persistent notification per loan near its due date."""
+        if coordinator.data is None:
+            return
+        reminder_days = int(
+            entry.options.get(CONF_REMINDER_DAYS, DEFAULT_REMINDER_DAYS)
+        )
+        today = dt_util.now().date()
+        current_ids: set[str] = set()
+        for loan in coordinator.data.loans:
+            if loan.due_date is None:
+                continue
+            days_left = (loan.due_date - today).days
+            notification_id = f"{DOMAIN}_{entry.entry_id}_{loan.key}"
+            if days_left <= reminder_days:
+                current_ids.add(notification_id)
+                if days_left < 0:
+                    timing = f"seit {-days_left} Tagen überfällig"
+                elif days_left == 0:
+                    timing = "heute fällig"
+                elif days_left == 1:
+                    timing = "morgen fällig"
+                else:
+                    timing = f"in {days_left} Tagen fällig"
+                persistent_notification.async_create(
+                    hass,
+                    f"{loan.title} ist {timing} ({loan.due_date:%d.%m.%Y}).",
+                    title="Stadtbibliothek Mönchengladbach",
+                    notification_id=notification_id,
+                )
+        for notification_id in notification_ids - current_ids:
+            persistent_notification.async_dismiss(
+                hass, notification_id=notification_id
+            )
+        notification_ids.clear()
+        notification_ids.update(current_ids)
+
+    update_reminders()
+    entry.async_on_unload(coordinator.async_add_listener(update_reminders))
+    if entry.options.get(CONF_UPDATE_MODE, DEFAULT_UPDATE_MODE) == UPDATE_DAILY:
+        entry.async_on_unload(
+            async_track_time_change(
+                hass,
+                lambda _now: hass.async_create_task(coordinator.async_request_refresh()),
+                hour=DAILY_UPDATE_HOUR,
+                minute=0,
+                second=0,
+            )
+        )
+
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    return True
+
+
+async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    """Unload the integration."""
+    if unload_ok := await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
+        hass.data[DOMAIN].pop(entry.entry_id)
+    return unload_ok
+
+
+async def async_reload_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Reload the integration after options change."""
+    await hass.config_entries.async_reload(entry.entry_id)
