@@ -12,7 +12,7 @@ from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .api import LibraryLoan, LibraryReservation
+from .api import LibraryLoan, LibraryReservation, LibraryWishlistItem
 from .const import DOMAIN
 from .coordinator import LibraryCoordinator
 
@@ -26,6 +26,7 @@ async def async_setup_entry(
     coordinator: LibraryCoordinator = hass.data[DOMAIN][entry.entry_id]
     known_loans: set[str] = set()
     known_reservations: set[str] = set()
+    known_wishlist: set[str] = set()
 
     def add_dynamic_entities() -> None:
         if coordinator.data is None:
@@ -38,6 +39,9 @@ async def async_setup_entry(
             for reservation in coordinator.data.reservations
             if reservation.key not in known_reservations
         ]
+        new_wishlist = [
+            item for item in coordinator.data.wishlist if item.key not in known_wishlist
+        ]
         entities = [
             LibraryLoanSensor(coordinator, entry, loan) for loan in new_loans
         ]
@@ -45,11 +49,16 @@ async def async_setup_entry(
             LibraryReservationSensor(coordinator, entry, reservation)
             for reservation in new_reservations
         )
+        entities.extend(
+            LibraryWishlistItemSensor(coordinator, entry, item)
+            for item in new_wishlist
+        )
         if entities:
             known_loans.update(loan.key for loan in new_loans)
             known_reservations.update(
                 reservation.key for reservation in new_reservations
             )
+            known_wishlist.update(item.key for item in new_wishlist)
             async_add_entities(
                 entities
             )
@@ -63,6 +72,8 @@ async def async_setup_entry(
             LibraryReadyReservationCountSensor(coordinator, entry),
             LibraryMembershipExpirySensor(coordinator, entry),
             LibraryHistorySensor(coordinator, entry),
+            LibraryWishlistCountSensor(coordinator, entry),
+            LibraryWishlistAvailableCountSensor(coordinator, entry),
         ]
     )
     add_dynamic_entities()
@@ -224,6 +235,36 @@ class LibraryHistorySensor(LibraryEntity):
         }
 
 
+class LibraryWishlistCountSensor(LibraryEntity):
+    """Number of media saved in the Axiell wishlist."""
+
+    _attr_translation_key = "wishlist_count"
+    _attr_icon = "mdi:bookmark-multiple"
+
+    def __init__(self, coordinator: LibraryCoordinator, entry: ConfigEntry) -> None:
+        super().__init__(coordinator, entry)
+        self._attr_unique_id = f"{entry.entry_id}_wishlist_count"
+
+    @property
+    def native_value(self) -> int:
+        return len(self.coordinator.data.wishlist)
+
+
+class LibraryWishlistAvailableCountSensor(LibraryEntity):
+    """Number of available media in the Axiell wishlist."""
+
+    _attr_translation_key = "wishlist_available_count"
+    _attr_icon = "mdi:bookmark-check"
+
+    def __init__(self, coordinator: LibraryCoordinator, entry: ConfigEntry) -> None:
+        super().__init__(coordinator, entry)
+        self._attr_unique_id = f"{entry.entry_id}_wishlist_available_count"
+
+    @property
+    def native_value(self) -> int:
+        return sum(item.available is True for item in self.coordinator.data.wishlist)
+
+
 class LibraryLoanSensor(LibraryEntity):
     """Due-date sensor for one checked-out medium."""
 
@@ -320,6 +361,63 @@ class LibraryReservationSensor(LibraryEntity):
                 reservation
                 for reservation in self.coordinator.data.reservations
                 if reservation.key == self._reservation_key
+            ),
+            None,
+        )
+
+
+class LibraryWishlistItemSensor(LibraryEntity):
+    """Availability of one item saved in the Axiell wishlist."""
+
+    _attr_icon = "mdi:bookmark-outline"
+
+    def __init__(
+        self,
+        coordinator: LibraryCoordinator,
+        entry: ConfigEntry,
+        item: LibraryWishlistItem,
+    ) -> None:
+        super().__init__(coordinator, entry)
+        self._wishlist_key = item.key
+        self._attr_unique_id = f"{entry.entry_id}_wishlist_{item.key}"
+        self._attr_name = f"Merkzettel {item.title}"
+
+    @property
+    def available(self) -> bool:
+        return super().available and self._item is not None
+
+    @property
+    def native_value(self) -> str | None:
+        item = self._item
+        if item is None:
+            return None
+        if item.available is True:
+            return "verfügbar"
+        if item.available is False:
+            return "nicht verfügbar"
+        return "unbekannt"
+
+    @property
+    def extra_state_attributes(self):
+        item = self._item
+        if item is None:
+            return {}
+        return {
+            "title": item.title,
+            "author": item.author,
+            "media_type": item.media_type,
+            "record_id": item.record_id,
+            "availability_text": item.availability_text,
+            "url": item.detail_url,
+        }
+
+    @property
+    def _item(self) -> LibraryWishlistItem | None:
+        return next(
+            (
+                item
+                for item in self.coordinator.data.wishlist
+                if item.key == self._wishlist_key
             ),
             None,
         )

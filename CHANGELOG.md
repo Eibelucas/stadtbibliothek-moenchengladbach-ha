@@ -1,0 +1,31 @@
+# Changelog
+
+## 0.3.0 - 2026-08-07
+
+### Hinzugefügt
+
+- Axiell-Merkzettel wird automatisch aus dem angemeldeten Konto gelesen.
+- Sensoren für die Anzahl gemerkter und verfügbarer Medien.
+- Eigene Verfügbarkeitsentität je gemerktem Medium.
+- Home-Assistant-Benachrichtigung, wenn ein Medium verfügbar wird.
+- Button `Daten aktualisieren` für einen sofortigen manuellen Abruf.
+- Behandlung der Axiell-Cookie-Challenge auf Detailseiten.
+- Brand-Icon für die HACS-Validierung.
+
+### Bekannte Einschränkungen
+
+- Ein Medium zeigt `unbekannt`, wenn Axiell keinen maschinenlesbaren
+  Verfügbarkeitsstatus liefert.
+- Ausweis-Gültigkeit und historische Datumsangaben sind nicht bei jedem Konto
+  im HTML enthalten.
+
+## 0.2.1 - 2026-08-07
+
+- KI-Nutzung und Haftungsausschluss im README ergänzt.
+
+## 0.2.0 - 2026-08-07
+
+- Erste öffentliche HACS-Version.
+- Ausleihen, Fälligkeiten, Gebühren, Reservierungen und Ausleihhistorie.
+- Dynamische Medienentitäten und manuelle Verlängerungsbuttons.
+- Einstellbare Aktualisierung und Fälligkeitserinnerungen.

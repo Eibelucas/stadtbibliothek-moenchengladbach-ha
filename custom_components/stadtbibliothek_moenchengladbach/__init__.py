@@ -38,6 +38,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     entry.async_on_unload(entry.add_update_listener(async_reload_entry))
 
     notification_ids: set[str] = set()
+    wishlist_states: dict[str, bool | None] = {}
 
     def update_reminders() -> None:
         """Create one persistent notification per loan near its due date."""
@@ -78,6 +79,35 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     update_reminders()
     entry.async_on_unload(coordinator.async_add_listener(update_reminders))
+
+    def update_wishlist_notifications() -> None:
+        """Notify once when a wishlisted medium becomes available."""
+        if coordinator.data is None:
+            return
+        current_keys: set[str] = set()
+        for item in coordinator.data.wishlist:
+            current_keys.add(item.key)
+            previous = wishlist_states.get(item.key)
+            if item.available is True and previous is not True:
+                detail = (
+                    f"\n\n{item.availability_text}"
+                    if item.availability_text
+                    else ""
+                )
+                persistent_notification.async_create(
+                    hass,
+                    f"{item.title} ist jetzt verfügbar.{detail}",
+                    title="Stadtbibliothek: Merkzettel",
+                    notification_id=f"{DOMAIN}_wishlist_{entry.entry_id}_{item.key}",
+                )
+            wishlist_states[item.key] = item.available
+        for removed_key in set(wishlist_states) - current_keys:
+            wishlist_states.pop(removed_key, None)
+
+    update_wishlist_notifications()
+    entry.async_on_unload(
+        coordinator.async_add_listener(update_wishlist_notifications)
+    )
     if entry.options.get(CONF_UPDATE_MODE, DEFAULT_UPDATE_MODE) == UPDATE_DAILY:
         entry.async_on_unload(
             async_track_time_change(

@@ -11,6 +11,7 @@ from urllib.parse import urljoin
 
 from aiohttp import ClientError, ClientSession
 from bs4 import BeautifulSoup, Tag
+from yarl import URL
 
 from .const import BASE_URL
 
@@ -84,6 +85,20 @@ class LibraryHistoryItem:
 
 
 @dataclass(frozen=True, slots=True)
+class LibraryWishlistItem:
+    """One item saved to an Axiell media list."""
+
+    key: str
+    record_id: str | None
+    title: str
+    author: str | None
+    media_type: str | None
+    detail_url: str | None
+    available: bool | None
+    availability_text: str | None
+
+
+@dataclass(frozen=True, slots=True)
 class LibraryAccount:
     """Current library account data."""
 
@@ -92,6 +107,7 @@ class LibraryAccount:
     fee_items: tuple[LibraryFee, ...]
     reservations: tuple[LibraryReservation, ...]
     history: tuple[LibraryHistoryItem, ...]
+    wishlist: tuple[LibraryWishlistItem, ...]
     membership_expiry: date | None
 
     @property
@@ -118,6 +134,7 @@ class LibraryClient:
             profile = await self._async_get_page("/protected/my-account/profile")
         except LibraryConnectionError:
             profile = soup
+        wishlist = await self._async_get_wishlist(soup)
         fee_items = tuple(self._parse_fee_items(soup))
         return LibraryAccount(
             loans=tuple(self._parse_loans(soup)),
@@ -125,11 +142,89 @@ class LibraryClient:
             fee_items=fee_items,
             reservations=tuple(self._parse_reservations(soup)),
             history=tuple(self._parse_history(soup)),
+            wishlist=tuple(wishlist),
             membership_expiry=(
                 self._parse_membership_expiry(soup)
                 or self._parse_membership_expiry(profile)
             ),
         )
+
+    async def _async_get_wishlist(
+        self, overview: BeautifulSoup
+    ) -> list[LibraryWishlistItem]:
+        """Discover and read the signed-in Axiell media list."""
+        paths: list[str] = []
+        for link in overview.select("a[href]"):
+            href = str(link.get("href", ""))
+            text = link.get_text(" ", strip=True).lower()
+            marker = f"{text} {href.lower()}"
+            if any(
+                value in marker
+                for value in ("merkliste", "merkzettel", "medienliste", "media-list")
+            ):
+                paths.append(href)
+        paths.extend(
+            [
+                "/protected/my-account/media-lists",
+                "/protected/my-account/my-media-lists",
+                "/protected/my-account/media-list",
+                "/my-media-lists",
+                "/media-list",
+            ]
+        )
+
+        checked: set[str] = set()
+        for path in paths:
+            url = urljoin(BASE_URL, path)
+            if url in checked:
+                continue
+            checked.add(url)
+            try:
+                page = await self._async_get_absolute_url(url)
+            except LibraryConnectionError:
+                continue
+            if self._has_login_form(page):
+                continue
+            page_marker = page.get_text(" ", strip=True).lower()
+            if not any(
+                value in page_marker
+                for value in ("merkliste", "merkzettel", "medienliste", "media list")
+            ) and page.select_one("[class*='media-list']") is None:
+                continue
+            items = self._parse_wishlist(page)
+            if items or self._is_empty_wishlist(page):
+                return await self._async_fill_availability(items)
+        return []
+
+    async def _async_fill_availability(
+        self, items: list[LibraryWishlistItem]
+    ) -> list[LibraryWishlistItem]:
+        """Read detail pages when a media list has no availability summary."""
+        result: list[LibraryWishlistItem] = []
+        for item in items[:50]:
+            if item.available is not None or item.detail_url is None:
+                result.append(item)
+                continue
+            try:
+                detail = await self._async_get_absolute_url(item.detail_url)
+            except LibraryConnectionError:
+                result.append(item)
+                continue
+            available, availability_text = self._parse_availability(detail)
+            result.append(
+                LibraryWishlistItem(
+                    key=item.key,
+                    record_id=item.record_id,
+                    title=item.title,
+                    author=item.author,
+                    media_type=item.media_type,
+                    detail_url=item.detail_url,
+                    available=available,
+                    availability_text=availability_text,
+                )
+            )
+        result.extend(items[50:])
+        return result
 
     async def async_renew_loan(self, loan_key: str) -> None:
         """Renew one loan using the current Wicket form."""
@@ -177,12 +272,88 @@ class LibraryClient:
         return await self._async_get_page("/protected/my-account/overview")
 
     async def _async_get_page(self, path: str) -> BeautifulSoup:
+        return await self._async_get_absolute_url(f"{BASE_URL}{path}")
+
+    async def _async_get_absolute_url(self, url: str) -> BeautifulSoup:
         try:
-            async with self._session.get(f"{BASE_URL}{path}") as response:
+            async with self._session.get(url) as response:
                 response.raise_for_status()
-                return BeautifulSoup(await response.text(), "html.parser")
+                text = await response.text()
+            if challenge := self._solve_cookie_challenge(text):
+                cookie_name, cookie_value = challenge
+                self._session.cookie_jar.update_cookies(
+                    {cookie_name: cookie_value}, response_url=URL(BASE_URL)
+                )
+                async with self._session.get(url) as response:
+                    response.raise_for_status()
+                    text = await response.text()
+            return BeautifulSoup(text, "html.parser")
         except (ClientError, TimeoutError) as err:
             raise LibraryConnectionError from err
+
+    @classmethod
+    def _solve_cookie_challenge(cls, html: str) -> tuple[str, str] | None:
+        """Solve the arithmetic anti-bot cookie used by Axiell detail pages."""
+        if "leastFactor" not in html or 'document.cookie="' not in html:
+            return None
+        script = re.sub(r"/\*.*?\*/", "", html, flags=re.DOTALL)
+        initial = re.search(
+            r"var\s+p\s*=\s*(\d+)\s*;\s*var\s+s\s*=\s*(\d+)\s*;", script
+        )
+        cookie = re.search(
+            r'document\.cookie="([A-Za-z0-9_]+)="\+n\+"\*"\+p/n\+":"\+s\+":(\d+):(\d+)',
+            script,
+        )
+        if initial is None or cookie is None:
+            return None
+
+        value = int(initial.group(1))
+        seed = int(initial.group(2))
+        branch_pattern = re.compile(
+            r"if\s*\(\(s\s*>>\s*(\d+)\)\s*&\s*1\)\s*"
+            r"p\s*([+-])=\s*(\d+)\s*\*\s*(\d+)\s*;\s*"
+            r"else\s*p\s*([+-])=\s*(\d+)\s*\*\s*(\d+)\s*;"
+        )
+
+        def apply_branch(match: re.Match[str]) -> str:
+            nonlocal value
+            if (seed >> int(match.group(1))) & 1:
+                amount = int(match.group(3)) * int(match.group(4))
+                value = value + amount if match.group(2) == "+" else value - amount
+            else:
+                amount = int(match.group(6)) * int(match.group(7))
+                value = value + amount if match.group(5) == "+" else value - amount
+            return ""
+
+        remainder = branch_pattern.sub(apply_branch, script)
+        for operation in re.finditer(
+            r"p\s*([+-])=\s*(\d+)(?:\s*\*\s*(\d+))?\s*;", remainder
+        ):
+            amount = int(operation.group(2)) * int(operation.group(3) or 1)
+            value = value + amount if operation.group(1) == "+" else value - amount
+        if value <= 0:
+            return None
+        factor = cls._least_factor(value)
+        cookie_value = (
+            f"{factor}*{value // factor}:{seed}:{cookie.group(2)}:{cookie.group(3)}"
+        )
+        return cookie.group(1), cookie_value
+
+    @staticmethod
+    def _least_factor(value: int) -> int:
+        """Return the least factor using the same algorithm as the challenge."""
+        for factor in (2, 3, 5):
+            if value % factor == 0:
+                return factor
+        factor = 7
+        offsets = (0, 4, 6, 10, 12, 16, 22, 24)
+        while factor * factor <= value:
+            for offset in offsets:
+                candidate = factor + offset
+                if value % candidate == 0:
+                    return candidate
+            factor += 30
+        return value
 
     async def _async_login(self, soup: BeautifulSoup) -> BeautifulSoup:
         form = soup.select_one("div.portlet-patronLogin form")
@@ -323,6 +494,107 @@ class LibraryClient:
                 )
             )
         return items
+
+    @classmethod
+    def _parse_wishlist(cls, soup: BeautifulSoup) -> list[LibraryWishlistItem]:
+        containers = soup.select(
+            "div.arena-library-record, article.arena-library-record, "
+            "div[class*='media-list'] div[class*='record']"
+        )
+        items: list[LibraryWishlistItem] = []
+        seen: set[str] = set()
+        for index, item in enumerate(containers):
+            title_node = item.select_one(
+                "div.arena-record-title span, div.arena-record-title a, "
+                ".arena-record-title, [class*='record-title'] a"
+            )
+            if title_node is None:
+                continue
+            title = title_node.get_text(" ", strip=True)
+            record_id = cls._text(item, "span.arena-record-id")
+            detail_link = item.select_one(
+                "div.arena-record-title a[href], a.arena-record-title[href], "
+                "a[href*='recordId'], a[href*='record-id']"
+            )
+            detail_url = (
+                urljoin(BASE_URL, str(detail_link["href"]))
+                if detail_link is not None
+                else None
+            )
+            key = record_id or hashlib.sha256(
+                f"{title}|{detail_url or index}".encode()
+            ).hexdigest()[:16]
+            if key in seen:
+                continue
+            seen.add(key)
+            available, availability_text = cls._parse_availability(item)
+            items.append(
+                LibraryWishlistItem(
+                    key=key,
+                    record_id=record_id,
+                    title=title,
+                    author=cls._value(item, "div.arena-record-author"),
+                    media_type=cls._value(item, "div.arena-record-media"),
+                    detail_url=detail_url,
+                    available=available,
+                    availability_text=availability_text,
+                )
+            )
+        return items
+
+    @staticmethod
+    def _is_empty_wishlist(soup: BeautifulSoup) -> bool:
+        text = soup.get_text(" ", strip=True).lower()
+        return any(
+            value in text
+            for value in (
+                "merkliste ist leer",
+                "keine medien in dieser liste",
+                "medienliste ist leer",
+                "no items in this list",
+            )
+        )
+
+    @classmethod
+    def _parse_availability(cls, parent: Tag | BeautifulSoup) -> tuple[bool | None, str | None]:
+        nodes = parent.select(
+            "[class*='availability'], [class*='available'], "
+            "[class*='holding-status'], [class*='item-status']"
+        )
+        text = " ".join(node.get_text(" ", strip=True) for node in nodes).strip()
+        if not text:
+            return None, None
+        negative = (
+            "nicht verfügbar",
+            "nicht ausleihbar",
+            "entliehen",
+            "ausgeliehen",
+            "not available",
+            "0 verfügbar",
+        )
+        positive = (
+            "verfügbar",
+            "ausleihbar",
+            "im regal",
+            "available",
+        )
+        normalized_nodes = [
+            re.sub(r"\s+", " ", node.get_text(" ", strip=True)).lower()
+            for node in nodes
+        ]
+        if any(
+            any(value in node_text for value in positive)
+            and not any(value in node_text for value in negative)
+            for node_text in normalized_nodes
+        ):
+            return True, text[:500]
+        if any(
+            value in node_text
+            for node_text in normalized_nodes
+            for value in negative
+        ):
+            return False, text[:500]
+        return None, text[:500]
 
     @classmethod
     def _parse_fee_items(cls, soup: BeautifulSoup) -> list[LibraryFee]:

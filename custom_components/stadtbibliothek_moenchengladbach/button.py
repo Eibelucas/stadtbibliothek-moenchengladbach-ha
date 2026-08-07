@@ -24,6 +24,8 @@ async def async_setup_entry(
     coordinator: LibraryCoordinator = hass.data[DOMAIN][entry.entry_id]
     known: set[str] = set()
 
+    async_add_entities([LibraryRefreshButton(coordinator, entry)])
+
     def add_new_buttons() -> None:
         if coordinator.data is None:
             return
@@ -36,6 +38,29 @@ async def async_setup_entry(
 
     add_new_buttons()
     entry.async_on_unload(coordinator.async_add_listener(add_new_buttons))
+
+
+class LibraryRefreshButton(CoordinatorEntity[LibraryCoordinator], ButtonEntity):
+    """Manually refresh all library account data."""
+
+    _attr_has_entity_name = True
+    _attr_translation_key = "refresh"
+    _attr_icon = "mdi:refresh"
+
+    def __init__(self, coordinator: LibraryCoordinator, entry: ConfigEntry) -> None:
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{entry.entry_id}_refresh"
+        self._attr_device_info = DeviceInfo(
+            entry_type=DeviceEntryType.SERVICE,
+            identifiers={(DOMAIN, entry.entry_id)},
+            name="Stadtbibliothek Mönchengladbach",
+            manufacturer="Axiell",
+            configuration_url="https://moenchengladbach.arena.axiell.de/protected/my-account/overview",
+        )
+
+    async def async_press(self) -> None:
+        """Request an immediate coordinator refresh."""
+        await self.coordinator.async_request_refresh()
 
 
 class LibraryRenewButton(CoordinatorEntity[LibraryCoordinator], ButtonEntity):

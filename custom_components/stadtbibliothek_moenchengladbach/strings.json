@@ -39,6 +39,11 @@
     }
   },
   "entity": {
+    "button": {
+      "refresh": {
+        "name": "Daten aktualisieren"
+      }
+    },
     "sensor": {
       "loan_count": {
         "name": "Ausleihen Anzahl"
@@ -60,6 +65,12 @@
       },
       "history": {
         "name": "Ausleihhistorie"
+      },
+      "wishlist_count": {
+        "name": "Merkzettel Anzahl"
+      },
+      "wishlist_available_count": {
+        "name": "Merkzettel verfügbar"
       }
     }
   }

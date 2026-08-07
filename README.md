@@ -12,8 +12,11 @@ Stadtbibliothek Mönchengladbach im Axiell-Arena-Katalog.
 - Reservierungen und abholbereite Medien
 - Eigene Entität pro Reservierung
 - Ausleihhistorie
+- Axiell-Merkzettel mit eigener Entität pro Medium
+- Verfügbarkeitsstatus und Benachrichtigung beim Wechsel auf verfügbar
 - Ausweis-Gültigkeit, sofern Axiell sie bereitstellt
 - Manuelle Verlängerungsbuttons für verlängerbare Medien
+- Manueller Button zum sofortigen Aktualisieren aller Bibliotheksdaten
 - Fälligkeitserinnerungen als Home-Assistant-Benachrichtigung
 - Stündliche Aktualisierung oder täglich um 23:00 Uhr
 
@@ -63,3 +66,11 @@ Axiell-Arena-Portals zu beachten. Fälligkeiten, Gebühren und erfolgreiche
 Verlängerungen sollten immer zusätzlich im offiziellen Bibliothekskonto
 kontrolliert werden. Zugangsdaten sollten bei einem Verdacht auf Missbrauch
 unverzüglich geändert werden.
+
+## Bekannte Einschränkungen
+
+Der Axiell-Merkzettel wird aus dem Webportal ausgelesen. Wenn Axiell für ein
+Medium keinen maschinenlesbaren Bestandsstatus bereitstellt, zeigt dessen
+Entität `unbekannt` an und es wird keine Verfügbarkeitsmeldung ausgelöst.
+
+Änderungen sind im [Changelog](CHANGELOG.md) dokumentiert.
