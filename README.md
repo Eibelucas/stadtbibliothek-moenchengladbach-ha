@@ -41,3 +41,25 @@ Diese Integration ist weder von der Stadtbibliothek Mönchengladbach noch von
 Axiell entwickelt oder unterstützt. Änderungen am Webportal können einzelne
 Funktionen beeinträchtigen. Verlängerungen werden nur durch einen manuellen
 Knopfdruck ausgelöst.
+
+## KI-Nutzung und Haftungsausschluss
+
+Der Quellcode dieser Integration wurde ausschließlich mithilfe künstlicher
+Intelligenz erstellt und nicht professionell geprüft oder offiziell
+zertifiziert. Die Nutzung erfolgt vollständig auf eigene Gefahr.
+
+Der Anbieter dieses Repositorys übernimmt, soweit gesetzlich zulässig, keine
+Haftung für direkte oder indirekte Schäden. Das gilt insbesondere für:
+
+- Sperrung oder Einschränkung eines Bibliothekskontos
+- Fehlgeschlagene, verspätete oder unbeabsichtigte Verlängerungen
+- Verspätungsgebühren oder andere Kosten
+- Falsche, unvollständige oder verspätete Angaben in Home Assistant
+- Verlust von Daten oder Zugang zum Bibliothekskonto
+- Ausfälle oder Änderungen des Axiell-Arena-Portals
+
+Vor der Nutzung sind die Bedingungen der Stadtbibliothek und des
+Axiell-Arena-Portals zu beachten. Fälligkeiten, Gebühren und erfolgreiche
+Verlängerungen sollten immer zusätzlich im offiziellen Bibliothekskonto
+kontrolliert werden. Zugangsdaten sollten bei einem Verdacht auf Missbrauch
+unverzüglich geändert werden.
