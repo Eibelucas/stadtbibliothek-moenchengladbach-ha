@@ -7,7 +7,7 @@ from typing import Any
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult, OptionsFlow
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
 from homeassistant.helpers import selector
-from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.aiohttp_client import async_create_clientsession
 import voluptuous as vol
 
 from .api import LibraryAuthenticationError, LibraryClient, LibraryConnectionError
@@ -24,6 +24,16 @@ from .const import (
 )
 
 
+async def _async_validate_credentials(hass, username: str, password: str) -> None:
+    """Validate credentials with an isolated cookie session."""
+    session = async_create_clientsession(hass, auto_cleanup=False)
+    client = LibraryClient(session, username, password)
+    try:
+        await client.async_get_account()
+    finally:
+        await client.async_close()
+
+
 class LibraryConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle the library configuration flow."""
 
@@ -37,13 +47,12 @@ class LibraryConfigFlow(ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             await self.async_set_unique_id(user_input[CONF_USERNAME])
             self._abort_if_unique_id_configured()
-            client = LibraryClient(
-                async_get_clientsession(self.hass),
-                user_input[CONF_USERNAME],
-                user_input[CONF_PASSWORD],
-            )
             try:
-                await client.async_get_account()
+                await _async_validate_credentials(
+                    self.hass,
+                    user_input[CONF_USERNAME],
+                    user_input[CONF_PASSWORD],
+                )
             except LibraryAuthenticationError:
                 errors["base"] = "invalid_auth"
             except LibraryConnectionError:
@@ -64,6 +73,52 @@ class LibraryConfigFlow(ConfigFlow, domain=DOMAIN):
             }
         )
         return self.async_show_form(step_id="user", data_schema=schema, errors=errors)
+
+    async def async_step_reauth(
+        self, entry_data: dict[str, Any]
+    ) -> ConfigFlowResult:
+        """Start reauthentication for an existing account."""
+        return await self.async_step_reauth_confirm()
+
+    async def async_step_reauth_confirm(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Validate and store a replacement password."""
+        entry = self._get_reauth_entry()
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            try:
+                await _async_validate_credentials(
+                    self.hass,
+                    entry.data[CONF_USERNAME],
+                    user_input[CONF_PASSWORD],
+                )
+            except LibraryAuthenticationError:
+                errors["base"] = "invalid_auth"
+            except LibraryConnectionError:
+                errors["base"] = "cannot_connect"
+            except Exception:
+                errors["base"] = "unknown"
+            else:
+                return self.async_update_reload_and_abort(
+                    entry,
+                    data_updates={CONF_PASSWORD: user_input[CONF_PASSWORD]},
+                )
+
+        return self.async_show_form(
+            step_id="reauth_confirm",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(CONF_PASSWORD): selector.TextSelector(
+                        selector.TextSelectorConfig(
+                            type=selector.TextSelectorType.PASSWORD
+                        )
+                    )
+                }
+            ),
+            description_placeholders={"username": entry.data[CONF_USERNAME]},
+            errors=errors,
+        )
 
     @staticmethod
     def async_get_options_flow(config_entry) -> OptionsFlow:

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.2 - 2026-08-09
+
+### Behoben
+
+- Erneute Anmeldung nach einer Passwortänderung ergänzt.
+- Eigene Websession pro Bibliothekskonto verhindert geteilte Anmeldecookies.
+- Merkzettel-Detailabrufe auf fünf pro Aktualisierung begrenzt und rotiert.
+- Gemischte Verfügbarkeitsangaben und weitere Gebührenformate korrigiert.
+- Benachrichtigungszustände bleiben nach Home-Assistant-Neustarts erhalten.
+
 ## 0.3.1 - 2026-08-07
 
 ### Hinzugefügt

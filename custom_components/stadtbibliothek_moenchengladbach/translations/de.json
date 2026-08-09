@@ -8,6 +8,13 @@
           "username": "Ausweisnummer",
           "password": "Passwort oder PIN"
         }
+      },
+      "reauth_confirm": {
+        "title": "Bibliothekskonto erneut anmelden",
+        "description": "Gib das neue Passwort für Ausweis {username} ein.",
+        "data": {
+          "password": "Neues Passwort oder PIN"
+        }
       }
     },
     "error": {

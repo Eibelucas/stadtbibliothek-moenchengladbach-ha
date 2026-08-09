@@ -13,7 +13,11 @@ from aiohttp import ClientError, ClientSession
 from bs4 import BeautifulSoup, Tag
 from yarl import URL
 
-from .const import BASE_URL, LIBRARY_BRANCH_MARKERS
+from .const import (
+    BASE_URL,
+    LIBRARY_BRANCH_MARKERS,
+    MAX_WISHLIST_DETAIL_REQUESTS,
+)
 
 
 class LibraryError(Exception):
@@ -131,6 +135,12 @@ class LibraryClient:
         self._username = username
         self._password = password
         self._excluded_branches = set(excluded_branches or set())
+        self._wishlist_offset = 0
+
+    async def async_close(self) -> None:
+        """Close the dedicated account session."""
+        if not self._session.closed:
+            await self._session.close()
 
     async def async_get_account(self) -> LibraryAccount:
         """Log in when necessary and return current account data."""
@@ -207,9 +217,22 @@ class LibraryClient:
         self, items: list[LibraryWishlistItem]
     ) -> list[LibraryWishlistItem]:
         """Read detail pages when a media list has no availability summary."""
+        unknown_indices = [
+            index
+            for index, item in enumerate(items)
+            if item.available is None and item.detail_url is not None
+        ]
+        selected_indices: set[int] = set()
+        if unknown_indices:
+            start = self._wishlist_offset % len(unknown_indices)
+            rotated = unknown_indices[start:] + unknown_indices[:start]
+            selected_indices.update(rotated[:MAX_WISHLIST_DETAIL_REQUESTS])
+            self._wishlist_offset = (
+                start + MAX_WISHLIST_DETAIL_REQUESTS
+            ) % len(unknown_indices)
         result: list[LibraryWishlistItem] = []
-        for item in items[:50]:
-            if item.available is not None or item.detail_url is None:
+        for index, item in enumerate(items):
+            if index not in selected_indices:
                 result.append(item)
                 continue
             try:
@@ -230,7 +253,6 @@ class LibraryClient:
                     availability_text=availability_text,
                 )
             )
-        result.extend(items[50:])
         return result
 
     async def async_renew_loan(self, loan_key: str) -> None:
@@ -283,7 +305,7 @@ class LibraryClient:
 
     async def _async_get_absolute_url(self, url: str) -> BeautifulSoup:
         try:
-            async with self._session.get(url) as response:
+            async with self._session.get(url, timeout=10) as response:
                 response.raise_for_status()
                 text = await response.text()
             if challenge := self._solve_cookie_challenge(text):
@@ -291,7 +313,7 @@ class LibraryClient:
                 self._session.cookie_jar.update_cookies(
                     {cookie_name: cookie_value}, response_url=URL(BASE_URL)
                 )
-                async with self._session.get(url) as response:
+                async with self._session.get(url, timeout=10) as response:
                     response.raise_for_status()
                     text = await response.text()
             return BeautifulSoup(text, "html.parser")
@@ -605,10 +627,14 @@ class LibraryClient:
             re.sub(r"\s+", " ", node.get_text(" ", strip=True)).lower()
             for node in nodes
         ]
+        cleaned_nodes = normalized_nodes.copy()
+        for index, node_text in enumerate(cleaned_nodes):
+            for value in negative:
+                node_text = node_text.replace(value, "")
+            cleaned_nodes[index] = node_text
         if any(
             any(value in node_text for value in positive)
-            and not any(value in node_text for value in negative)
-            for node_text in normalized_nodes
+            for node_text in cleaned_nodes
         ):
             return True, text[:500]
         if any(
@@ -641,13 +667,27 @@ class LibraryClient:
         if charges is None:
             return []
         items: list[LibraryFee] = []
-        for row in charges.select("tr, div.arena-library-record"):
-            amounts = cls._amounts(row.get_text(" ", strip=True))
+        seen: set[tuple[str, Decimal]] = set()
+        rows = charges.select(
+            "tr, li, div.arena-library-record, [class*='charge-item'], "
+            "[class*='charge-row'], [class*='fee-item'], [class*='debt-item']"
+        )
+        for row in rows:
+            row_text = row.get_text(" ", strip=True)
+            if re.search(r"\b(?:gesamt|summe|total)\b", row_text, re.IGNORECASE):
+                continue
+            amounts = cls._amounts(row_text)
             if not amounts:
                 continue
             description = cls._text(
-                row, "td.arena-charge-type, .arena-charge-type, .arena-record-title"
-            ) or row.get_text(" ", strip=True)
+                row,
+                "td.arena-charge-type, .arena-charge-type, .arena-fee-type, "
+                ".arena-debt-type, .arena-record-title, [class*='description']",
+            ) or row_text
+            item_key = (description, amounts[-1])
+            if item_key in seen:
+                continue
+            seen.add(item_key)
             items.append(
                 LibraryFee(
                     description=description,
@@ -674,13 +714,15 @@ class LibraryClient:
                 if isinstance(parent, Tag) and (amounts := cls._amounts(parent.get_text(" "))):
                     return amounts[-1]
 
-        values: list[Decimal] = []
-        for node in charges.select("span.arena-value"):
-            values.extend(cls._amounts(node.get_text(" ", strip=True)))
-        if values:
-            return sum(values, Decimal("0.00"))
+        for node in charges.select(
+            "[class*='total'], [class*='sum'], [class*='balance']"
+        ):
+            if amounts := cls._amounts(node.get_text(" ", strip=True)):
+                return amounts[-1]
         if fee_items:
             return sum((item.amount for item in fee_items), Decimal("0.00"))
+        if values := cls._amounts(text):
+            return sum(values, Decimal("0.00"))
         return Decimal("0.00")
 
     @classmethod
@@ -704,9 +746,17 @@ class LibraryClient:
     @staticmethod
     def _amounts(text: str) -> list[Decimal]:
         values: list[Decimal] = []
-        for match in re.findall(r"(?:\d{1,3}(?:\.\d{3})*|\d+),\d{2}", text):
+        for match in re.findall(
+            r"(?<!\d)(?:\d{1,3}(?:\.\d{3})*,\d{2}|\d+,\d{2}|\d+\.\d{2})(?!\d)",
+            text,
+        ):
             try:
-                values.append(Decimal(match.replace(".", "").replace(",", ".")))
+                normalized = (
+                    match.replace(".", "").replace(",", ".")
+                    if "," in match
+                    else match
+                )
+                values.append(Decimal(normalized))
             except InvalidOperation:
                 continue
         return values

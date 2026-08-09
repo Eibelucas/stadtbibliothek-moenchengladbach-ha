@@ -6,8 +6,9 @@ from homeassistant.components import persistent_notification
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.aiohttp_client import async_create_clientsession
 from homeassistant.helpers.event import async_track_time_change
+from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from .api import LibraryClient
@@ -27,20 +28,37 @@ from .coordinator import LibraryCoordinator
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up the integration from a config entry."""
+    session = async_create_clientsession(hass, auto_cleanup=False)
     client = LibraryClient(
-        async_get_clientsession(hass),
+        session,
         entry.data[CONF_USERNAME],
         entry.data[CONF_PASSWORD],
         excluded_branches=set(entry.options.get(CONF_EXCLUDED_BRANCHES, [])),
     )
     coordinator = LibraryCoordinator(hass, entry, client)
-    await coordinator.async_config_entry_first_refresh()
+    try:
+        await coordinator.async_config_entry_first_refresh()
+    except Exception:
+        await client.async_close()
+        raise
 
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator
     entry.async_on_unload(entry.add_update_listener(async_reload_entry))
 
-    notification_ids: set[str] = set()
-    wishlist_states: dict[str, bool | None] = {}
+    store = Store(hass, 1, f"{DOMAIN}.{entry.entry_id}.notifications")
+    stored = await store.async_load() or {}
+    notification_ids = set(stored.get("reminder_ids", []))
+    wishlist_states: dict[str, bool | None] = stored.get("wishlist_states", {})
+
+    def save_notification_state() -> None:
+        """Persist notification state after coordinator updates."""
+        store.async_delay_save(
+            lambda: {
+                "reminder_ids": sorted(notification_ids),
+                "wishlist_states": wishlist_states,
+            },
+            1,
+        )
 
     def update_reminders() -> None:
         """Create one persistent notification per loan near its due date."""
@@ -78,6 +96,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             )
         notification_ids.clear()
         notification_ids.update(current_ids)
+        save_notification_state()
 
     update_reminders()
     entry.async_on_unload(coordinator.async_add_listener(update_reminders))
@@ -105,6 +124,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             wishlist_states[item.key] = item.available
         for removed_key in set(wishlist_states) - current_keys:
             wishlist_states.pop(removed_key, None)
+        save_notification_state()
 
     update_wishlist_notifications()
     entry.async_on_unload(
@@ -128,7 +148,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Unload the integration."""
     if unload_ok := await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
-        hass.data[DOMAIN].pop(entry.entry_id)
+        coordinator = hass.data[DOMAIN].pop(entry.entry_id)
+        await coordinator.client.async_close()
     return unload_ok
 
 
