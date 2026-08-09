@@ -6,6 +6,7 @@ from homeassistant.components.button import ButtonEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -23,12 +24,28 @@ async def async_setup_entry(
     """Set up one renewal button per loan."""
     coordinator: LibraryCoordinator = hass.data[DOMAIN][entry.entry_id]
     known: set[str] = set()
+    registry = er.async_get(hass)
 
     async_add_entities([LibraryRefreshButton(coordinator, entry)])
 
     def add_new_buttons() -> None:
         if coordinator.data is None:
             return
+        current = {loan.key for loan in coordinator.data.loans}
+        active_unique_ids = {
+            f"{entry.entry_id}_renew_{loan_key}" for loan_key in current
+        }
+        prefix = f"{entry.entry_id}_renew_"
+        for entity_entry in er.async_entries_for_config_entry(
+            registry, entry.entry_id
+        ):
+            if (
+                entity_entry.domain == "button"
+                and entity_entry.unique_id.startswith(prefix)
+                and entity_entry.unique_id not in active_unique_ids
+            ):
+                registry.async_remove(entity_entry.entity_id)
+        known.intersection_update(current)
         new_loans = [loan for loan in coordinator.data.loans if loan.key not in known]
         if new_loans:
             known.update(loan.key for loan in new_loans)

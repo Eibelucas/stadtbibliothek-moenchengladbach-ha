@@ -85,6 +85,36 @@ class LibraryParserTests(unittest.TestCase):
 
         self.assertIs(available, False)
 
+    def test_cookie_challenge(self) -> None:
+        challenge = """
+        <script>
+        var p=15; var s=3;
+        if ((s >> 0) & 1) p += 2 * 3; else p -= 1 * 1;
+        document.cookie="arena="+n+"*"+p/n+":"+s+":1:2";
+        function leastFactor(n) { return n; }
+        </script>
+        """
+
+        self.assertEqual(
+            self.client._solve_cookie_challenge(challenge),
+            ("arena", "3*7:3:1:2"),
+        )
+
+    def test_close_detaches_home_assistant_session(self) -> None:
+        class Session:
+            closed = False
+            detached = False
+
+            def detach(self) -> None:
+                self.detached = True
+
+        session = Session()
+        client = api.LibraryClient(session, "user", "password")
+
+        asyncio.run(client.async_close())
+
+        self.assertTrue(session.detached)
+
     def test_detail_requests_are_limited(self) -> None:
         items = [
             api.LibraryWishlistItem(

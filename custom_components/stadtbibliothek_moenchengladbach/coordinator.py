@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import logging
+from datetime import datetime
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.util import dt as dt_util
 
 from .api import (
     LibraryAccount,
@@ -38,11 +40,14 @@ class LibraryCoordinator(DataUpdateCoordinator[LibraryAccount]):
             update_interval=HOURLY_INTERVAL if mode == UPDATE_HOURLY else None,
         )
         self.client = client
+        self.last_successful_update: datetime | None = None
 
     async def _async_update_data(self) -> LibraryAccount:
         try:
-            return await self.client.async_get_account()
+            account = await self.client.async_get_account()
         except LibraryAuthenticationError as err:
             raise ConfigEntryAuthFailed("Bibliotheks-Anmeldung fehlgeschlagen") from err
         except LibraryConnectionError as err:
             raise UpdateFailed("Stadtbibliothek ist nicht erreichbar") from err
+        self.last_successful_update = dt_util.utcnow()
+        return account

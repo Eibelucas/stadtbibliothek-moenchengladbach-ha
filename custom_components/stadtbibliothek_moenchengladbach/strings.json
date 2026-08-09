@@ -79,6 +79,9 @@
       },
       "wishlist_available_count": {
         "name": "Merkzettel verfügbar"
+      },
+      "last_successful_update": {
+        "name": "Letzter erfolgreicher Abruf"
       }
     }
   }

@@ -8,6 +8,7 @@ from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CURRENCY_EURO
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -27,10 +28,46 @@ async def async_setup_entry(
     known_loans: set[str] = set()
     known_reservations: set[str] = set()
     known_wishlist: set[str] = set()
+    registry = er.async_get(hass)
 
     def add_dynamic_entities() -> None:
         if coordinator.data is None:
             return
+        current_loans = {loan.key for loan in coordinator.data.loans}
+        current_reservations = {
+            reservation.key for reservation in coordinator.data.reservations
+        }
+        current_wishlist = {item.key for item in coordinator.data.wishlist}
+        active_unique_ids = {
+            *(f"{entry.entry_id}_loan_{key}" for key in current_loans),
+            *(f"{entry.entry_id}_reservation_{key}" for key in current_reservations),
+            *(f"{entry.entry_id}_wishlist_{key}" for key in current_wishlist),
+        }
+        static_unique_ids = {
+            f"{entry.entry_id}_loan_count",
+            f"{entry.entry_id}_reservation_count",
+            f"{entry.entry_id}_wishlist_count",
+            f"{entry.entry_id}_wishlist_available_count",
+        }
+        dynamic_prefixes = (
+            f"{entry.entry_id}_loan_",
+            f"{entry.entry_id}_reservation_",
+            f"{entry.entry_id}_wishlist_",
+        )
+        for entity_entry in er.async_entries_for_config_entry(
+            registry, entry.entry_id
+        ):
+            if (
+                entity_entry.domain == "sensor"
+                and entity_entry.unique_id.startswith(dynamic_prefixes)
+                and entity_entry.unique_id not in static_unique_ids
+                and entity_entry.unique_id not in active_unique_ids
+            ):
+                registry.async_remove(entity_entry.entity_id)
+
+        known_loans.intersection_update(current_loans)
+        known_reservations.intersection_update(current_reservations)
+        known_wishlist.intersection_update(current_wishlist)
         new_loans = [
             loan for loan in coordinator.data.loans if loan.key not in known_loans
         ]
@@ -74,6 +111,7 @@ async def async_setup_entry(
             LibraryHistorySensor(coordinator, entry),
             LibraryWishlistCountSensor(coordinator, entry),
             LibraryWishlistAvailableCountSensor(coordinator, entry),
+            LibraryLastSuccessfulUpdateSensor(coordinator, entry),
         ]
     )
     add_dynamic_entities()
@@ -263,6 +301,33 @@ class LibraryWishlistAvailableCountSensor(LibraryEntity):
     @property
     def native_value(self) -> int:
         return sum(item.available is True for item in self.coordinator.data.wishlist)
+
+
+class LibraryLastSuccessfulUpdateSensor(LibraryEntity):
+    """Timestamp and parser summary for the last successful account refresh."""
+
+    _attr_translation_key = "last_successful_update"
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+    _attr_icon = "mdi:cloud-check"
+
+    def __init__(self, coordinator: LibraryCoordinator, entry: ConfigEntry) -> None:
+        super().__init__(coordinator, entry)
+        self._attr_unique_id = f"{entry.entry_id}_last_successful_update"
+
+    @property
+    def native_value(self):
+        return self.coordinator.last_successful_update
+
+    @property
+    def extra_state_attributes(self):
+        data = self.coordinator.data
+        return {
+            "loans": len(data.loans),
+            "fees": len(data.fee_items),
+            "reservations": len(data.reservations),
+            "history": len(data.history),
+            "wishlist": len(data.wishlist),
+        }
 
 
 class LibraryLoanSensor(LibraryEntity):

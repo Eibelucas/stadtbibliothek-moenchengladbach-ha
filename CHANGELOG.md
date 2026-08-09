@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.3.3 - 2026-08-09
+
+### Hinzugefügt
+
+- Diagnosesensor `Letzter erfolgreicher Abruf` mit den erkannten Datensätzen.
+- Tests für die Axiell-Cookie-Challenge und das sichere Ablösen der Websession.
+
+### Behoben
+
+- Entfernte Ausleihen, Reservierungen und Merkzettelmedien hinterlassen keine
+  veralteten Sensoren oder Verlängerungsbuttons mehr.
+- Dedizierte Websessions werden beim Entladen korrekt vom Home-Assistant-
+  Connector getrennt.
+
 ## 0.3.2 - 2026-08-09
 
 ### Behoben

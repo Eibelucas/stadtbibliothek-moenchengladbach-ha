@@ -138,9 +138,9 @@ class LibraryClient:
         self._wishlist_offset = 0
 
     async def async_close(self) -> None:
-        """Close the dedicated account session."""
+        """Detach the dedicated session from Home Assistant's connector."""
         if not self._session.closed:
-            await self._session.close()
+            self._session.detach()
 
     async def async_get_account(self) -> LibraryAccount:
         """Log in when necessary and return current account data."""
