@@ -39,7 +39,6 @@ def async_register_websocket_commands(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_renew_loan)
     websocket_api.async_register_command(hass, ws_renew_all)
     websocket_api.async_register_command(hass, ws_refresh)
-    websocket_api.async_register_command(hass, ws_set_demo_mode)
     hass.data[flag] = True
 
 
@@ -222,7 +221,6 @@ async def ws_remove_wishlist(
     {
         vol.Required("type"): f"{DOMAIN}/reserve",
         vol.Required("confirm"): bool,
-        vol.Optional("title"): vol.Any(str, None),
         vol.Optional("detail_url"): vol.Any(str, None),
         vol.Optional("record_id"): vol.Any(str, None),
         vol.Optional("pickup_branch"): vol.Any(str, None),
@@ -254,7 +252,6 @@ async def ws_reserve_item(
             detail_url=msg.get("detail_url"),
             record_id=msg.get("record_id"),
             pickup_branch=msg.get("pickup_branch"),
-            title=msg.get("title"),
         )
     except LibraryError as err:
         connection.send_error(msg["id"], "reserve_failed", str(err))
@@ -343,28 +340,4 @@ async def ws_refresh(
         )
         return
     await coordinator.async_request_refresh()
-    connection.send_result(msg["id"], coordinator.build_dashboard_payload())
-
-
-@websocket_api.websocket_command(
-    {
-        vol.Required("type"): f"{DOMAIN}/set_demo_mode",
-        vol.Required("enabled"): bool,
-        vol.Optional("entry_id"): str,
-    }
-)
-@websocket_api.async_response
-async def ws_set_demo_mode(
-    hass: HomeAssistant,
-    connection: websocket_api.ActiveConnection,
-    msg: dict[str, Any],
-) -> None:
-    """Toggle offline demo mode directly from the card."""
-    coordinator = _resolve_coordinator(hass, msg.get("entry_id"))
-    if coordinator is None:
-        connection.send_error(
-            msg["id"], "not_found", "Keine Stadtbibliothek-Integration geladen."
-        )
-        return
-    await coordinator.async_set_demo_mode(msg["enabled"])
     connection.send_result(msg["id"], coordinator.build_dashboard_payload())

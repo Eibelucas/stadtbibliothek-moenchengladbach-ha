@@ -18,7 +18,6 @@ from .const import (
     CONF_AUTO_RENEW_DAYS,
     CONF_DAILY_UPDATE_TIME,
     CONF_DEFAULT_PICKUP_BRANCH,
-    CONF_DEMO_MODE,
     CONF_EXCLUDED_BRANCHES,
     CONF_NOTIFY_SERVICE,
     CONF_REMINDER_DAYS,
@@ -28,7 +27,6 @@ from .const import (
     DEFAULT_AUTO_RENEW,
     DEFAULT_AUTO_RENEW_DAYS,
     DEFAULT_DAILY_UPDATE_TIME,
-    DEFAULT_DEMO_MODE,
     DEFAULT_PICKUP_BRANCH,
     DEFAULT_REMINDER_DAYS,
     DEFAULT_UPDATE_INTERVAL_HOURS,
@@ -220,7 +218,6 @@ class LibraryOptionsFlow(OptionsFlow):
         notify_service = str(opts.get(CONF_NOTIFY_SERVICE, "") or "")
         auto_renew = bool(opts.get(CONF_AUTO_RENEW, DEFAULT_AUTO_RENEW))
         auto_renew_days = int(opts.get(CONF_AUTO_RENEW_DAYS, DEFAULT_AUTO_RENEW_DAYS))
-        demo_mode = bool(opts.get(CONF_DEMO_MODE, DEFAULT_DEMO_MODE))
         raw_watchlist = opts.get(CONF_WATCHLIST_QUERIES, "")
         if isinstance(raw_watchlist, list):
             watchlist_text = "\n".join(str(q) for q in raw_watchlist)
@@ -297,9 +294,6 @@ class LibraryOptionsFlow(OptionsFlow):
                 ): selector.TextSelector(
                     selector.TextSelectorConfig(multiline=True)
                 ),
-                vol.Required(
-                    CONF_DEMO_MODE, default=demo_mode
-                ): selector.BooleanSelector(),
             }
         )
         return self.async_show_form(step_id="init", data_schema=schema)

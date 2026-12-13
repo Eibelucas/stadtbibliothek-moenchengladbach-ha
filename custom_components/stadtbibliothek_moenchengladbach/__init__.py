@@ -466,7 +466,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     @callback
     def update_reminders() -> None:
         """Create notifications and events for loans near their due date."""
-        if coordinator.data is None or coordinator.demo_mode:
+        if coordinator.data is None:
             return
         reminder_days = int(
             entry.options.get(CONF_REMINDER_DAYS, DEFAULT_REMINDER_DAYS)
@@ -522,7 +522,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     def update_account_notifications() -> None:
         """Notify on wishlist availability, ready reservations, fees, watchlists & auto-renew."""
         nonlocal last_fees
-        if coordinator.data is None or coordinator.demo_mode:
+        if coordinator.data is None:
             return
 
         current_keys: set[str] = set()
@@ -675,12 +675,23 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     async def async_offline_retry(_now: datetime) -> None:
         """Retry connecting every 10 minutes while in offline cache mode."""
-        if coordinator.offline_mode and not coordinator.demo_mode:
+        if coordinator.offline_mode:
             await coordinator.async_request_refresh()
 
     entry.async_on_unload(
         async_track_time_interval(hass, async_offline_retry, timedelta(minutes=10))
     )
+
+    try:
+        from homeassistant.helpers import entity_registry as er
+
+        registry = er.async_get(hass)
+        if demo_switch_id := registry.async_get_entity_id(
+            "switch", DOMAIN, f"{entry.entry_id}_demo_mode"
+        ):
+            registry.async_remove(demo_switch_id)
+    except Exception:
+        pass
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True

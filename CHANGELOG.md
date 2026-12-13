@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.3 - 2026-12-13
+
+### Entfernt
+
+- Temporären Offline-Demo-Modus (Schalter, Option und Demo-Button in der
+  Dashboard-Karte) wieder entfernt; ein zuvor angelegter `Demo-Modus`-Schalter
+  wird beim Start automatisch aus der Entity Registry aufgeräumt. Der
+  Offline-Cache und ausfallsichere Start bei Wartungsfenstern bleiben erhalten.
+
 ## 0.4.2 - 2026-12-13
 
 ### Hinzugefügt

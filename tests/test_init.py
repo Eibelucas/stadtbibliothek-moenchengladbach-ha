@@ -269,12 +269,12 @@ def _build_homeassistant_stubs(
 
 
 def _load_component_modules(package_name: str, modules: tuple[str, ...] = ()):
-    """Load const, api, demo, coordinator, __init__ and requested submodules."""
+    """Load const, api, coordinator, __init__ and requested submodules."""
     package = types.ModuleType(package_name)
     package.__path__ = [str(COMPONENT)]
     sys.modules[package_name] = package
 
-    for module_name in ("const", "api", "demo", "coordinator", *modules):
+    for module_name in ("const", "api", "coordinator", *modules):
         spec = importlib.util.spec_from_file_location(
             f"{package_name}.{module_name}", COMPONENT / f"{module_name}.py"
         )
@@ -438,7 +438,7 @@ class SetupEntryTests(unittest.TestCase):
         self.assertIn("504", coordinator.last_error or "")
         self.assertEqual(
             hass.config_entries.forwarded[1],
-            ["binary_sensor", "button", "calendar", "sensor", "switch", "todo"],
+            ["binary_sensor", "button", "calendar", "sensor", "todo"],
         )
         self.assertEqual(len(interval_calls), 1)
 
@@ -458,7 +458,7 @@ class SetupEntryTests(unittest.TestCase):
             asyncio.run(handler(call))
         self.assertIn("confirm", str(ctx.exception))
 
-    def test_demo_mode_interactive_actions_and_lovelace_resource_guard(self) -> None:
+    def test_wishlist_todo_calendar_and_lovelace_resource_guard(self) -> None:
         tracked_calls: list[dict[str, object]] = []
         interval_calls: list[dict[str, object]] = []
         stubs = _build_homeassistant_stubs(tracked_calls, interval_calls)
@@ -482,40 +482,56 @@ class SetupEntryTests(unittest.TestCase):
                 "p",
             )
             coordinator = coord_mod.LibraryCoordinator(None, entry, client)
+            coordinator.data = api_mod.LibraryAccount(
+                loans=(
+                    api_mod.LibraryLoan(
+                        key="l1",
+                        record_id="r1",
+                        title="Dr. Stone 1",
+                        author="Inagaki",
+                        media_type="Buch",
+                        year="2019",
+                        loan_date=date(2026, 12, 1),
+                        due_date=date(2026, 12, 20),
+                        renewable=True,
+                    ),
+                ),
+                fees=Decimal("0.00"),
+                fee_items=(),
+                reservations=(
+                    api_mod.LibraryReservation(
+                        key="res1",
+                        record_id="r2",
+                        title="Mein*Star 17",
+                        author="Akasaka",
+                        media_type="Buch",
+                        year="2026",
+                        created_date=date(2026, 12, 1),
+                        expiry_date=date(2027, 1, 1),
+                        pickup_date=date(2026, 12, 18),
+                        pickup_library="Zentralbibliothek",
+                        queue_number="1",
+                    ),
+                ),
+                history=(),
+                wishlist=(),
+                membership_expiry=None,
+            )
 
-            # Activate interactive demo mode
-            await coordinator.async_set_demo_mode(True)
-            self.assertTrue(coordinator.demo_mode)
-            self.assertEqual(len(coordinator.data.loans), 3)
-            self.assertEqual(coordinator.data.fees, Decimal("2.50"))
-            self.assertEqual(len(coordinator.data.reservations), 2)
-            self.assertEqual(len(coordinator.data.wishlist), 2)
-
-            # Calendar renders demo loans + ready reservation
             cal = cal_mod.LibraryCalendarEntity(coordinator, entry)
             events = await cal.async_get_events(
-                None, datetime(2020, 1, 1), datetime(2035, 12, 31)
+                None, datetime(2026, 12, 1), datetime(2026, 12, 31)
             )
-            self.assertEqual(len(events), 4)
+            self.assertEqual(len(events), 2)
+            self.assertEqual(events[0].summary, "Abholung bis: Mein*Star 17")
+            self.assertEqual(events[1].summary, "Rückgabe: Dr. Stone 1")
 
-            # Demo renewal extends due date & marks non-renewable
-            old_due = coordinator.data.loans[0].due_date
-            await coordinator.async_renew_loan("demo-loan-1")
-            self.assertGreater(coordinator.data.loans[0].due_date, old_due)
-            self.assertFalse(coordinator.data.loans[0].renewable)
-
-            # Demo reservation adds simulated entry
-            msg = await coordinator.async_reserve_item(
-                title="Dr. Stone. 1.",
-                pickup_branch="Zentralbibliothek Carl Brandts Haus",
+            added = await coordinator.async_add_wishlist_item(
+                title="One Piece 109",
+                sync_axiell=False,
             )
-            self.assertIn("[Demo]", msg)
-            self.assertEqual(len(coordinator.data.reservations), 3)
-
-            # Demo wishlist add/complete/remove via To-Do list
-            added = await coordinator.async_add_wishlist_item(title="One Piece 109")
             todo = todo_mod.LibraryWishlistTodoListEntity(coordinator, entry)
-            self.assertEqual(len(todo.todo_items), 3)
+            self.assertEqual(len(todo.todo_items), 1)
             await todo.async_update_todo_item(
                 stubs["homeassistant.components.todo"].TodoItem(
                     uid=added["key"], status="completed"
@@ -523,7 +539,7 @@ class SetupEntryTests(unittest.TestCase):
             )
             self.assertTrue(coordinator.is_wishlist_completed(added["key"]))
             await todo.async_delete_todo_items([added["key"]])
-            self.assertEqual(len(todo.todo_items), 2)
+            self.assertEqual(todo.todo_items, [])
 
             # Lovelace resource registration loads lazy storage before mutating
             class FakeResources:
@@ -558,9 +574,8 @@ class SetupEntryTests(unittest.TestCase):
             await init_mod._async_register_lovelace_resource(fake_hass)
             self.assertTrue(fake_res.load_called)
             self.assertEqual(len(fake_res._items), 2)
-            self.assertIn("stadtbibliothek-moenchengladbach-card.js?v=0.4.2", fake_res._items[1]["url"])
+            self.assertIn("stadtbibliothek-moenchengladbach-card.js?v=0.4.3", fake_res._items[1]["url"])
 
-            # Calling again does not duplicate
             await init_mod._async_register_lovelace_resource(fake_hass)
             self.assertEqual(len(fake_res._items), 2)
 

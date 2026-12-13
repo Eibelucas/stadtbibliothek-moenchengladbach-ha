@@ -20,7 +20,6 @@ from .api import (
     LibraryAuthenticationError,
     LibraryClient,
     LibraryConnectionError,
-    LibraryError,
     LibraryFee,
     LibraryHistoryItem,
     LibraryHolding,
@@ -33,7 +32,6 @@ from .const import (
     CONF_AUTO_RENEW,
     CONF_AUTO_RENEW_DAYS,
     CONF_DEFAULT_PICKUP_BRANCH,
-    CONF_DEMO_MODE,
     CONF_EXCLUDED_BRANCHES,
     CONF_REMINDER_DAYS,
     CONF_UPDATE_INTERVAL_HOURS,
@@ -41,7 +39,6 @@ from .const import (
     CONF_WATCHLIST_QUERIES,
     DEFAULT_AUTO_RENEW,
     DEFAULT_AUTO_RENEW_DAYS,
-    DEFAULT_DEMO_MODE,
     DEFAULT_PICKUP_BRANCH,
     DEFAULT_REMINDER_DAYS,
     DEFAULT_UPDATE_INTERVAL_HOURS,
@@ -53,7 +50,6 @@ from .const import (
     UPDATE_HOURLY,
     UPDATE_INTERVAL,
 )
-from .demo import build_demo_account, build_demo_search_result
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -266,7 +262,7 @@ def _deserialize_account(payload: dict[str, Any]) -> LibraryAccount:
 
 
 class LibraryCoordinator(DataUpdateCoordinator[LibraryAccount]):
-    """Coordinate account data, offline cache, demo mode and user actions."""
+    """Coordinate account data, offline cache and user actions."""
 
     def __init__(self, hass, entry: ConfigEntry, client: LibraryClient) -> None:
         mode = entry.options.get(CONF_UPDATE_MODE, DEFAULT_UPDATE_MODE)
@@ -298,8 +294,6 @@ class LibraryCoordinator(DataUpdateCoordinator[LibraryAccount]):
         self.last_auto_renewed: list[dict[str, str]] = []
         self.offline_mode: bool = False
         self.last_error: str | None = None
-        self.demo_mode: bool = bool(entry.options.get(CONF_DEMO_MODE, DEFAULT_DEMO_MODE))
-        self._demo_account: LibraryAccount | None = None
         self._cached_account: LibraryAccount | None = None
 
         self._wishlist_store: Store[dict[str, Any]] = Store(
@@ -432,21 +426,6 @@ class LibraryCoordinator(DataUpdateCoordinator[LibraryAccount]):
         self.last_error = error_message
         self.async_set_updated_data(self._build_offline_account())
 
-    def _ensure_demo_account(self) -> LibraryAccount:
-        if self._demo_account is None:
-            self._demo_account = build_demo_account(dt_util.now().date())
-        return self._demo_account
-
-    async def async_set_demo_mode(self, enabled: bool) -> None:
-        """Toggle interactive offline demo mode without restarting HA."""
-        self.demo_mode = bool(enabled)
-        if self.demo_mode:
-            self._demo_account = build_demo_account(dt_util.now().date())
-            self.async_set_updated_data(self._demo_account)
-            return
-        self.async_set_updated_data(self._build_offline_account())
-        await self.async_request_refresh()
-
     def is_wishlist_completed(self, key: str) -> bool:
         """Return whether a wishlist todo item was checked off locally."""
         return key in self._completed_wishlist_keys
@@ -467,15 +446,10 @@ class LibraryCoordinator(DataUpdateCoordinator[LibraryAccount]):
         limit: int = 10,
         include_holdings: bool = True,
     ) -> LibrarySearchResult:
-        """Search the public catalog, falling back to demo hits in demo mode."""
-        try:
-            return await self.client.async_search_catalog(
-                query, limit=limit, include_holdings=include_holdings
-            )
-        except LibraryConnectionError:
-            if self.demo_mode:
-                return build_demo_search_result(query, dt_util.now().date())
-            raise
+        """Search the public Mönchengladbach library catalog."""
+        return await self.client.async_search_catalog(
+            query, limit=limit, include_holdings=include_holdings
+        )
 
     async def async_add_wishlist_item(
         self,
@@ -492,7 +466,7 @@ class LibraryCoordinator(DataUpdateCoordinator[LibraryAccount]):
         sync_axiell: bool = True,
         resolve_from_catalog: bool = False,
     ) -> dict[str, Any]:
-        """Add an item to the wishlist/todo list (or demo wishlist in demo mode)."""
+        """Add an item to the local wishlist/todo list and optionally Axiell."""
         clean_title = title.strip()
         if not clean_title:
             raise ValueError("Titel darf nicht leer sein.")
@@ -517,52 +491,11 @@ class LibraryCoordinator(DataUpdateCoordinator[LibraryAccount]):
                 clean_title = best.title
 
         resolved_url = detail_url or (
-            self.client.build_detail_url(record_id)
-            if record_id and not record_id.startswith("demo-")
-            else None
+            self.client.build_detail_url(record_id) if record_id else None
         )
         key = record_id or hashlib.sha256(
             f"{clean_title}|{resolved_url or ''}".encode()
         ).hexdigest()[:16]
-
-        if self.demo_mode:
-            demo = self._ensure_demo_account()
-            new_item = LibraryWishlistItem(
-                key=key,
-                record_id=record_id,
-                title=clean_title,
-                author=author,
-                media_type=media_type,
-                detail_url=resolved_url,
-                available=available if available is not None else True,
-                availability_text=(
-                    availability_text
-                    or "Zentralbibliothek: ausleihbar (Demo-Standort)"
-                ),
-                holdings=holdings,
-                cover_url=cover_url,
-                source="demo",
-            )
-            remaining = [item for item in demo.wishlist if item.key != key]
-            self._demo_account = LibraryAccount(
-                loans=demo.loans,
-                fees=demo.fees,
-                fee_items=demo.fee_items,
-                reservations=demo.reservations,
-                history=demo.history,
-                wishlist=tuple([*remaining, new_item]),
-                membership_expiry=demo.membership_expiry,
-                watchlist_matches=demo.watchlist_matches,
-            )
-            self.async_set_updated_data(self._demo_account)
-            return {
-                "key": key,
-                "title": clean_title,
-                "axiell_synced": False,
-                "demo": True,
-                "available": new_item.available,
-                "availability_text": new_item.availability_text,
-            }
 
         axiell_synced = False
         if sync_axiell and resolved_url and not self.offline_mode:
@@ -638,25 +571,7 @@ class LibraryCoordinator(DataUpdateCoordinator[LibraryAccount]):
         }
 
     async def async_remove_wishlist_item(self, key: str) -> bool:
-        """Remove an item from the wishlist (or demo wishlist)."""
-        if self.demo_mode:
-            demo = self._ensure_demo_account()
-            remaining = tuple(item for item in demo.wishlist if item.key != key)
-            if len(remaining) == len(demo.wishlist):
-                return False
-            self._demo_account = LibraryAccount(
-                loans=demo.loans,
-                fees=demo.fees,
-                fee_items=demo.fee_items,
-                reservations=demo.reservations,
-                history=demo.history,
-                wishlist=remaining,
-                membership_expiry=demo.membership_expiry,
-                watchlist_matches=demo.watchlist_matches,
-            )
-            self.async_set_updated_data(self._demo_account)
-            return True
-
+        """Remove an item from the local wishlist and best-effort from Axiell."""
         removed_local = self._local_wishlist.pop(key, None) is not None
         self._completed_wishlist_keys.discard(key)
         self._schedule_save_wishlist()
@@ -693,88 +608,12 @@ class LibraryCoordinator(DataUpdateCoordinator[LibraryAccount]):
         return removed_local or removed_axiell
 
     async def async_renew_loan(self, loan_key: str) -> None:
-        """Renew one loan (or simulate renewal in demo mode)."""
-        if self.demo_mode:
-            demo = self._ensure_demo_account()
-            updated_loans: list[LibraryLoan] = []
-            found = False
-            for loan in demo.loans:
-                if loan.key == loan_key:
-                    if not loan.renewable:
-                        raise LibraryError("Dieses Demo-Medium kann nicht verlängert werden.")
-                    found = True
-                    new_due = (loan.due_date or dt_util.now().date()) + timedelta(days=28)
-                    updated_loans.append(
-                        LibraryLoan(
-                            key=loan.key,
-                            record_id=loan.record_id,
-                            title=loan.title,
-                            author=loan.author,
-                            media_type=loan.media_type,
-                            year=loan.year,
-                            loan_date=loan.loan_date,
-                            due_date=new_due,
-                            renewable=False,
-                        )
-                    )
-                else:
-                    updated_loans.append(loan)
-            if not found:
-                raise LibraryError("Demo-Ausleihe wurde nicht gefunden.")
-            self._demo_account = LibraryAccount(
-                loans=tuple(updated_loans),
-                fees=demo.fees,
-                fee_items=demo.fee_items,
-                reservations=demo.reservations,
-                history=demo.history,
-                wishlist=demo.wishlist,
-                membership_expiry=demo.membership_expiry,
-                watchlist_matches=demo.watchlist_matches,
-            )
-            self.async_set_updated_data(self._demo_account)
-            return
-
+        """Renew one checked-out medium and refresh account state."""
         await self.client.async_renew_loan(loan_key)
         await self.async_request_refresh()
 
     async def async_renew_all(self) -> dict[str, list[dict[str, str]]]:
-        """Renew all renewable loans (or simulate in demo mode)."""
-        if self.demo_mode:
-            demo = self._ensure_demo_account()
-            renewed: list[dict[str, str]] = []
-            updated_loans: list[LibraryLoan] = []
-            for loan in demo.loans:
-                if loan.renewable:
-                    renewed.append({"key": loan.key, "title": loan.title})
-                    new_due = (loan.due_date or dt_util.now().date()) + timedelta(days=28)
-                    updated_loans.append(
-                        LibraryLoan(
-                            key=loan.key,
-                            record_id=loan.record_id,
-                            title=loan.title,
-                            author=loan.author,
-                            media_type=loan.media_type,
-                            year=loan.year,
-                            loan_date=loan.loan_date,
-                            due_date=new_due,
-                            renewable=False,
-                        )
-                    )
-                else:
-                    updated_loans.append(loan)
-            self._demo_account = LibraryAccount(
-                loans=tuple(updated_loans),
-                fees=demo.fees,
-                fee_items=demo.fee_items,
-                reservations=demo.reservations,
-                history=demo.history,
-                wishlist=demo.wishlist,
-                membership_expiry=demo.membership_expiry,
-                watchlist_matches=demo.watchlist_matches,
-            )
-            self.async_set_updated_data(self._demo_account)
-            return {"renewed": renewed, "failed": []}
-
+        """Renew all renewable loans and refresh account state."""
         result = await self.client.async_renew_all_loans()
         await self.async_request_refresh()
         return result
@@ -785,41 +624,9 @@ class LibraryCoordinator(DataUpdateCoordinator[LibraryAccount]):
         detail_url: str | None = None,
         record_id: str | None = None,
         pickup_branch: str | None = None,
-        title: str | None = None,
     ) -> str:
-        """Reserve an item (or simulate reservation in demo mode)."""
+        """Reserve an item and refresh account state."""
         branch = pickup_branch or self.default_pickup_branch
-        if self.demo_mode:
-            demo = self._ensure_demo_account()
-            today = dt_util.now().date()
-            label = title or record_id or "Demo-Medium"
-            new_key = f"demo-res-{len(demo.reservations) + 1}"
-            new_res = LibraryReservation(
-                key=new_key,
-                record_id=record_id,
-                title=label,
-                author=None,
-                media_type=None,
-                year=None,
-                created_date=today,
-                expiry_date=today + timedelta(days=90),
-                pickup_date=None,
-                pickup_library=branch,
-                queue_number="1",
-            )
-            self._demo_account = LibraryAccount(
-                loans=demo.loans,
-                fees=demo.fees,
-                fee_items=demo.fee_items,
-                reservations=tuple([*demo.reservations, new_res]),
-                history=demo.history,
-                wishlist=demo.wishlist,
-                membership_expiry=demo.membership_expiry,
-                watchlist_matches=demo.watchlist_matches,
-            )
-            self.async_set_updated_data(self._demo_account)
-            return f"[Demo] Vorbestellung für „{label}“ ({branch}) simuliert – keine echte Buchung."
-
         message = await self.client.async_reserve_item(
             detail_url=detail_url,
             record_id=record_id,
@@ -830,11 +637,6 @@ class LibraryCoordinator(DataUpdateCoordinator[LibraryAccount]):
 
     async def _async_update_data(self) -> LibraryAccount:
         self.last_auto_renewed = []
-        if self.demo_mode:
-            self.offline_mode = False
-            self.last_error = None
-            return self._ensure_demo_account()
-
         try:
             account = await self.client.async_get_account(
                 local_wishlist=self._build_local_wishlist_items(),
@@ -978,7 +780,6 @@ class LibraryCoordinator(DataUpdateCoordinator[LibraryAccount]):
         return {
             "entry_id": self.entry.entry_id,
             "title": self.entry.title,
-            "demo_mode": self.demo_mode,
             "offline_mode": self.offline_mode,
             "last_error": self.last_error,
             "last_successful_update": (

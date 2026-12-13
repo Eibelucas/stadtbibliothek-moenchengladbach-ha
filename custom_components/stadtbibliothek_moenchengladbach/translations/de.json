@@ -49,14 +49,12 @@
           "notify_service": "Zusätzlicher Benachrichtigungsdienst",
           "auto_renew": "Automatisch vor Fälligkeit verlängern",
           "auto_renew_days": "Auto-Verlängerung X Tage vor Fälligkeit",
-          "watchlist_queries": "Such-Watchlists (ein Suchbegriff pro Zeile)",
-          "demo_mode": "Offline-Demo-Modus aktivieren"
+          "watchlist_queries": "Such-Watchlists (ein Suchbegriff pro Zeile)"
         },
         "data_description": {
           "notify_service": "Optional, z. B. notify.mobile_app_handy (leer = nur Home-Assistant-Benachrichtigung).",
           "auto_renew": "Standardmäßig aus. Wenn aktiv, werden verlängerbare Medien automatisch kurz vor Ablauf verlängert.",
-          "watchlist_queries": "Maximal 5 Begriffe (z. B. Manga- oder Buchreihen). Meldet automatisch neue Katalogtreffer.",
-          "demo_mode": "Zeigt interaktive Beispieldaten (Ausleihen, Gebühren, Reservierungen, Merkzettel) zum Testen – auch ohne Verbindung zum Login-Server."
+          "watchlist_queries": "Maximal 5 Begriffe (z. B. Manga- oder Buchreihen). Meldet automatisch neue Katalogtreffer."
         }
       }
     }
@@ -137,11 +135,6 @@
       },
       "last_successful_update": {
         "name": "Letzter erfolgreicher Abruf"
-      }
-    },
-    "switch": {
-      "demo_mode": {
-        "name": "Demo-Modus"
       }
     },
     "todo": {
