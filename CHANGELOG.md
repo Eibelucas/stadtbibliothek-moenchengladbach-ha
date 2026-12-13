@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.4 - 2026-12-13
+
+### Behoben
+
+- Tägliche Aktualisierung um 23:00 Uhr läuft nun asynchron im Event-Loop statt
+  in einem Worker-Thread (behebt `RuntimeError` bei `hass.async_create_task` in
+  aktuellen Home-Assistant-Versionen).
+- Event-Loop-Callbacks in Integration, Sensoren, Buttons und Config-Flow sauber
+  mit `@callback` markiert und unerwartete Anmeldefehler im Protokoll erfasst.
+
 ## 0.3.3 - 2026-08-09
 
 ### Hinzugefügt

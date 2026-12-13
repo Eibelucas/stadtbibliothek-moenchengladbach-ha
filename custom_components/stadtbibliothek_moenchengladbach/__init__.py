@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from datetime import datetime
+
 from homeassistant.components import persistent_notification
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
 from homeassistant.helpers.event import async_track_time_change
 from homeassistant.helpers.storage import Store
@@ -50,6 +52,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     notification_ids = set(stored.get("reminder_ids", []))
     wishlist_states: dict[str, bool | None] = stored.get("wishlist_states", {})
 
+    @callback
     def save_notification_state() -> None:
         """Persist notification state after coordinator updates."""
         store.async_delay_save(
@@ -60,6 +63,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             1,
         )
 
+    @callback
     def update_reminders() -> None:
         """Create one persistent notification per loan near its due date."""
         if coordinator.data is None:
@@ -101,6 +105,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     update_reminders()
     entry.async_on_unload(coordinator.async_add_listener(update_reminders))
 
+    @callback
     def update_wishlist_notifications() -> None:
         """Notify once when a wishlisted medium becomes available."""
         if coordinator.data is None:
@@ -131,10 +136,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         coordinator.async_add_listener(update_wishlist_notifications)
     )
     if entry.options.get(CONF_UPDATE_MODE, DEFAULT_UPDATE_MODE) == UPDATE_DAILY:
+
+        async def async_daily_refresh(_now: datetime) -> None:
+            """Refresh library data on the event loop at the scheduled hour."""
+            await coordinator.async_request_refresh()
+
         entry.async_on_unload(
             async_track_time_change(
                 hass,
-                lambda _now: hass.async_create_task(coordinator.async_request_refresh()),
+                async_daily_refresh,
                 hour=DAILY_UPDATE_HOUR,
                 minute=0,
                 second=0,

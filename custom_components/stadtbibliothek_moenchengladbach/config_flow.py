@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult, OptionsFlow
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
+from homeassistant.core import callback
 from homeassistant.helpers import selector
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
 import voluptuous as vol
@@ -22,6 +24,9 @@ from .const import (
     UPDATE_DAILY,
     UPDATE_HOURLY,
 )
+
+
+_LOGGER = logging.getLogger(__name__)
 
 
 async def _async_validate_credentials(hass, username: str, password: str) -> None:
@@ -58,6 +63,7 @@ class LibraryConfigFlow(ConfigFlow, domain=DOMAIN):
             except LibraryConnectionError:
                 errors["base"] = "cannot_connect"
             except Exception:
+                _LOGGER.exception("Unexpected error while validating library credentials")
                 errors["base"] = "unknown"
             else:
                 return self.async_create_entry(
@@ -98,6 +104,7 @@ class LibraryConfigFlow(ConfigFlow, domain=DOMAIN):
             except LibraryConnectionError:
                 errors["base"] = "cannot_connect"
             except Exception:
+                _LOGGER.exception("Unexpected error while validating library credentials")
                 errors["base"] = "unknown"
             else:
                 return self.async_update_reload_and_abort(
@@ -121,6 +128,7 @@ class LibraryConfigFlow(ConfigFlow, domain=DOMAIN):
         )
 
     @staticmethod
+    @callback
     def async_get_options_flow(config_entry) -> OptionsFlow:
         """Return the options flow."""
         return LibraryOptionsFlow()

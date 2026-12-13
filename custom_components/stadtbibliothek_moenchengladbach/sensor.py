@@ -30,6 +30,7 @@ async def async_setup_entry(
     known_wishlist: set[str] = set()
     registry = er.async_get(hass)
 
+    @callback
     def add_dynamic_entities() -> None:
         if coordinator.data is None:
             return
