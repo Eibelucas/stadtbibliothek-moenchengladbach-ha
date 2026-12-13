@@ -129,6 +129,11 @@ def _build_homeassistant_stubs(
     exceptions.HomeAssistantError = type("HomeAssistantError", (Exception,), {})
 
     helpers = types.ModuleType("homeassistant.helpers")
+    config_validation = types.ModuleType("homeassistant.helpers.config_validation")
+    config_validation.config_entry_only_config_schema = lambda domain: (
+        lambda cfg: cfg
+    )
+    helpers.config_validation = config_validation
     aiohttp_client = types.ModuleType("homeassistant.helpers.aiohttp_client")
     aiohttp_client.async_create_clientsession = (
         lambda hass, auto_cleanup=False: types.SimpleNamespace(
@@ -251,6 +256,7 @@ def _build_homeassistant_stubs(
         "homeassistant.core": core,
         "homeassistant.exceptions": exceptions,
         "homeassistant.helpers": helpers,
+        "homeassistant.helpers.config_validation": config_validation,
         "homeassistant.helpers.aiohttp_client": aiohttp_client,
         "homeassistant.helpers.device_registry": device_registry,
         "homeassistant.helpers.entity_platform": entity_platform,
