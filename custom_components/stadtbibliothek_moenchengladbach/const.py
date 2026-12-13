@@ -43,7 +43,7 @@ EVENT_FEE_CHANGED = f"{DOMAIN}_fee_changed"
 EVENT_WATCHLIST_NEW_ITEM = f"{DOMAIN}_watchlist_new_item"
 
 FRONTEND_SCRIPT_URL = f"/{DOMAIN}/stadtbibliothek-moenchengladbach-card.js"
-FRONTEND_CARD_VERSION = "0.4.0"
+FRONTEND_CARD_VERSION = "0.4.1"
 
 DEFAULT_REQUEST_HEADERS = {
     "User-Agent": (

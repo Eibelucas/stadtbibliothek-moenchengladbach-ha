@@ -25,7 +25,8 @@ from .const import (
     MAX_WISHLIST_DETAIL_REQUESTS,
 )
 
-_HTTP_TIMEOUT = ClientTimeout(total=15)
+_HTTP_TIMEOUT = ClientTimeout(total=45)
+_FORM_TIMEOUT = ClientTimeout(total=60)
 
 
 class LibraryError(Exception):
@@ -1045,8 +1046,12 @@ class LibraryClient:
                     "Stadtbibliothek begrenzt gerade Anfragen (HTTP 429)."
                 ) from err
             raise LibraryConnectionError from err
-        except (ClientError, TimeoutError) as err:
-            raise LibraryConnectionError from err
+        except TimeoutError as err:
+            raise LibraryConnectionError(
+                "Zeitüberschreitung beim Abrufen der Stadtbibliothek"
+            ) from err
+        except ClientError as err:
+            raise LibraryConnectionError(str(err)) from err
 
     async def _async_get_absolute_url(self, url: str) -> BeautifulSoup:
         text = await self._async_get_raw_html(url)
@@ -1071,8 +1076,12 @@ class LibraryClient:
                 return await response.text()
         except LibraryConnectionError:
             raise
-        except (ClientError, TimeoutError) as err:
-            raise LibraryConnectionError from err
+        except TimeoutError as err:
+            raise LibraryConnectionError(
+                "Zeitüberschreitung beim Abrufen der Stadtbibliothek"
+            ) from err
+        except ClientError as err:
+            raise LibraryConnectionError(str(err)) from err
 
     async def _async_post_wicket_ajax(self, url: str, data: dict[str, str]) -> str:
         headers = {
@@ -1096,8 +1105,12 @@ class LibraryClient:
                 return await response.text()
         except LibraryConnectionError:
             raise
-        except (ClientError, TimeoutError) as err:
-            raise LibraryConnectionError from err
+        except TimeoutError as err:
+            raise LibraryConnectionError(
+                "Zeitüberschreitung beim Abrufen der Stadtbibliothek"
+            ) from err
+        except ClientError as err:
+            raise LibraryConnectionError(str(err)) from err
 
     async def _async_post_form(
         self, action: str, data: dict[str, str]
@@ -1107,7 +1120,7 @@ class LibraryClient:
                 urljoin(BASE_URL, action),
                 data=data,
                 headers=DEFAULT_REQUEST_HEADERS,
-                timeout=_HTTP_TIMEOUT,
+                timeout=_FORM_TIMEOUT,
             ) as response:
                 if response.status == 429:
                     raise LibraryRateLimitError(
@@ -1117,8 +1130,12 @@ class LibraryClient:
                 return BeautifulSoup(await response.text(), "html.parser")
         except LibraryConnectionError:
             raise
-        except (ClientError, TimeoutError) as err:
-            raise LibraryConnectionError from err
+        except TimeoutError as err:
+            raise LibraryConnectionError(
+                "Zeitüberschreitung beim Abrufen der Stadtbibliothek"
+            ) from err
+        except ClientError as err:
+            raise LibraryConnectionError(str(err)) from err
 
     @classmethod
     def _decode_wicket_url(cls, raw_url: str) -> str:

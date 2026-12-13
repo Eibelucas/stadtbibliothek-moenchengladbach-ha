@@ -390,7 +390,10 @@ class LibraryCoordinator(DataUpdateCoordinator[LibraryAccount]):
         except LibraryAuthenticationError as err:
             raise ConfigEntryAuthFailed("Bibliotheks-Anmeldung fehlgeschlagen") from err
         except LibraryConnectionError as err:
-            raise UpdateFailed("Stadtbibliothek ist nicht erreichbar") from err
+            detail = f" ({err})" if str(err) else ""
+            raise UpdateFailed(
+                f"Stadtbibliothek ist nicht erreichbar{detail}"
+            ) from err
         self.last_successful_update = dt_util.utcnow()
         return account
 

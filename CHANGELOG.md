@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.1 - 2026-12-13
+
+### Behoben
+
+- HTTP-Timeout für langsame Axiell-Anmeldungen und Formular-POSTs von 15 s auf
+  60 s (bzw. 45 s für GET/AJAX) erhöht, damit das Laden der Kontoübersicht nach
+  der Anmeldung nicht mehr in einen `TimeoutError` (`setup_retry`) läuft.
+
 ## 0.4.0 - 2026-12-13
 
 ### Hinzugefügt
