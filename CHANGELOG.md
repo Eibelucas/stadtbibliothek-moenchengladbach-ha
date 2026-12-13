@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.5 - 2026-12-13
+
+### Geändert
+
+- Ausgeschlossene Standorte werden in der Dashboard-Karte (Suchtreffer,
+  Merkzettel und Abholfilial-Auswahl beim Vorbestellen) nun standardmäßig
+  vollständig ausgeblendet statt gedimmt angezeigt.
+
 ## 0.4.4 - 2026-12-13
 
 ### Behoben

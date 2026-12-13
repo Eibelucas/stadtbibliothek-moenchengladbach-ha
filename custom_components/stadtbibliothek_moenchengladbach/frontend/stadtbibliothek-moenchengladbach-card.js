@@ -1,4 +1,4 @@
-/* Stadtbibliothek Mönchengladbach Lovelace Card (v0.4.4) */
+/* Stadtbibliothek Mönchengladbach Lovelace Card (v0.4.5) */
 (() => {
   const CARD_TAG = "stadtbibliothek-moenchengladbach-card";
   const EDITOR_TAG = "stadtbibliothek-moenchengladbach-card-editor";
@@ -534,10 +534,13 @@
             </div>
           `;
         };
+        if (active.length === 0 && !this._config.show_excluded_branches) {
+          return `<div class="muted small">Nicht in deinen ausgewählten Standorten vorhanden.</div>`;
+        }
         return `
           <div class="holdings-list">
             ${active.map(renderRow).join("")}
-            ${excluded.map(renderRow).join("")}
+            ${this._config.show_excluded_branches ? excluded.map(renderRow).join("") : ""}
           </div>
         `;
       }
@@ -828,12 +831,17 @@
     _renderConfirmModal() {
       const item = this._confirmReserveItem;
       if (!item) return "";
-      const branches = this._data?.branches || [
+      const allBranches = this._data?.branches || [
         "Zentralbibliothek Carl Brandts Haus",
         "Stadtteilbibliothek Rheydt",
         "Schul- und Stadtteilbibliothek Rheindahlen",
         "Schul- und Stadtteilbibliothek Giesenkirchen",
       ];
+      const excludedSet = new Set(this._data?.excluded_branches || []);
+      const visibleBranches = this._config.show_excluded_branches
+        ? allBranches
+        : allBranches.filter((b) => !excludedSet.has(b));
+      const branches = visibleBranches.length > 0 ? visibleBranches : allBranches;
       return `
         <div class="modal-backdrop">
           <div class="modal-card" role="dialog" aria-modal="true" aria-label="Vorbestellung bestätigen">
