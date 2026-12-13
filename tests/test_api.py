@@ -300,6 +300,97 @@ class LibraryParserTests(unittest.TestCase):
         self.assertEqual([item.key for item in merged], ["rec-1", "rec-2"])
         self.assertEqual(merged[0].source, "axiell")
 
+    def test_remove_axiell_wishlist_via_checkbox_and_wicket_submit_toolbar(self) -> None:
+        wishlist_page = BeautifulSoup(
+            """
+            <div class="portlet-boundary_mediaList_WAR_arenaportlet_">
+              <form id="mlForm" action="/protected/my-account/media-lists?submit=1">
+                <input type="hidden" name="hf_0" value=""/>
+                <div class="arena-item-toolbar">
+                  <a class="mediaListLink-toolbar-remove"
+                     onclick="wicketSubmitFormById('mlForm', '/protected/my-account/media-lists?wicket:remove', 'toolbar:removeLink');">
+                    Entfernen
+                  </a>
+                </div>
+                <div class="arena-library-record">
+                  <span class="arena-select-item">
+                    <input type="checkbox" name="items:1:check" value="on"/>
+                  </span>
+                  <span class="arena-record-id">14b670f7-5d6c-4682-b0d7-c4b5b909dafb</span>
+                  <div class="arena-record-title"><span>Flight Simulator : Xbox Series X</span></div>
+                </div>
+              </form>
+            </div>
+            """,
+            "html.parser",
+        )
+        posted: list[tuple[str, dict[str, str]]] = []
+
+        async def fake_ensure_logged_in():
+            return BeautifulSoup("<div></div>", "html.parser")
+
+        async def fake_find_page(_overview):
+            return wishlist_page
+
+        async def fake_post_wicket(url: str, data: dict[str, str]) -> str:
+            posted.append((url, data))
+            return "<ajax-response></ajax-response>"
+
+        self.client._async_ensure_logged_in = fake_ensure_logged_in
+        self.client._async_find_wishlist_page = fake_find_page
+        self.client._async_post_wicket_ajax = fake_post_wicket
+
+        removed = asyncio.run(
+            self.client.async_remove_from_axiell_wishlist(
+                record_id="14b670f7-5d6c-4682-b0d7-c4b5b909dafb",
+                title="Flight Simulator : Xbox Series X",
+            )
+        )
+
+        self.assertTrue(removed)
+        self.assertEqual(len(posted), 1)
+        self.assertIn("wicket:remove", posted[0][0])
+        self.assertEqual(posted[0][1].get("items:1:check"), "on")
+        self.assertEqual(posted[0][1].get("toolbar:removeLink"), "1")
+
+    def test_remove_axiell_wishlist_via_direct_arena_delete_link(self) -> None:
+        wishlist_page = BeautifulSoup(
+            """
+            <div class="arena-library-record">
+              <span class="arena-record-id">rec-del-1</span>
+              <div class="arena-record-title"><span>Dr. Stone 1</span></div>
+              <a class="arena-delete" title="Löschen"
+                 onclick="wicketAjaxGet('/protected/my-account/media-lists?wicket:del=1')">Löschen</a>
+            </div>
+            """,
+            "html.parser",
+        )
+        called: list[str] = []
+
+        async def fake_ensure_logged_in():
+            return BeautifulSoup("<div></div>", "html.parser")
+
+        async def fake_find_page(_overview):
+            return wishlist_page
+
+        async def fake_get_wicket(url: str) -> str:
+            called.append(url)
+            return "<ajax-response></ajax-response>"
+
+        self.client._async_ensure_logged_in = fake_ensure_logged_in
+        self.client._async_find_wishlist_page = fake_find_page
+        self.client._async_get_wicket_ajax = fake_get_wicket
+
+        removed = asyncio.run(
+            self.client.async_remove_from_axiell_wishlist(
+                record_id="rec-del-1", title="Dr. Stone 1"
+            )
+        )
+
+        self.assertTrue(removed)
+        self.assertEqual(len(called), 1)
+        self.assertIn("wicket:del=1", called[0])
+
 
 if __name__ == "__main__":
     unittest.main()

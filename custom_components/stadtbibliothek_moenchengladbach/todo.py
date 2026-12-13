@@ -10,11 +10,12 @@ from homeassistant.components.todo import (
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .api import LibraryWishlistItem
+from .api import LibraryError, LibraryWishlistItem
 from .const import DOMAIN
 from .coordinator import LibraryCoordinator
 
@@ -117,4 +118,11 @@ class LibraryWishlistTodoListEntity(
     async def async_delete_todo_items(self, uids: list[str]) -> None:
         """Remove items from the wishlist."""
         for uid in uids:
-            await self.coordinator.async_remove_wishlist_item(uid)
+            try:
+                removed = await self.coordinator.async_remove_wishlist_item(uid)
+            except LibraryError as err:
+                raise HomeAssistantError(str(err)) from err
+            if not removed:
+                raise HomeAssistantError(
+                    "Eintrag konnte nicht vom Merkzettel entfernt werden."
+                )

@@ -571,24 +571,29 @@ class LibraryCoordinator(DataUpdateCoordinator[LibraryAccount]):
         }
 
     async def async_remove_wishlist_item(self, key: str) -> bool:
-        """Remove an item from the local wishlist and best-effort from Axiell."""
-        removed_local = self._local_wishlist.pop(key, None) is not None
-        self._completed_wishlist_keys.discard(key)
-        self._schedule_save_wishlist()
-
+        """Remove an item from the local wishlist and from Axiell when synced."""
         target = (
             next((item for item in self.data.wishlist if item.key == key), None)
             if self.data is not None
             else None
         )
         removed_axiell = False
-        if target is not None and target.source == "axiell" and not self.offline_mode:
-            try:
-                removed_axiell = await self.client.async_remove_from_axiell_wishlist(
-                    record_id=target.record_id, title=target.title
+        if target is not None and target.source == "axiell":
+            if self.offline_mode:
+                raise LibraryConnectionError(
+                    "Online-Merkzettel kann im Offline-Modus nicht gelöscht werden."
                 )
-            except LibraryConnectionError:
-                removed_axiell = False
+            removed_axiell = await self.client.async_remove_from_axiell_wishlist(
+                record_id=target.record_id, title=target.title
+            )
+            if not removed_axiell:
+                raise LibraryConnectionError(
+                    "Eintrag konnte im Online-Merkzettel der Stadtbibliothek nicht entfernt werden."
+                )
+
+        removed_local = self._local_wishlist.pop(key, None) is not None
+        self._completed_wishlist_keys.discard(key)
+        self._schedule_save_wishlist()
 
         if self.data is not None and (removed_local or removed_axiell):
             updated_account = LibraryAccount(

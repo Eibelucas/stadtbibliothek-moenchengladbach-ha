@@ -1,4 +1,4 @@
-/* Stadtbibliothek Mönchengladbach Lovelace Card (v0.4.3) */
+/* Stadtbibliothek Mönchengladbach Lovelace Card (v0.4.4) */
 (() => {
   const CARD_TAG = "stadtbibliothek-moenchengladbach-card";
   const EDITOR_TAG = "stadtbibliothek-moenchengladbach-card-editor";

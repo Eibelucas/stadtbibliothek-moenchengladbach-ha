@@ -210,7 +210,18 @@ async def ws_remove_wishlist(
             msg["id"], "not_found", "Keine Stadtbibliothek-Integration geladen."
         )
         return
-    removed = await coordinator.async_remove_wishlist_item(msg["key"])
+    try:
+        removed = await coordinator.async_remove_wishlist_item(msg["key"])
+    except LibraryError as err:
+        connection.send_error(msg["id"], "remove_failed", str(err))
+        return
+    if not removed:
+        connection.send_error(
+            msg["id"],
+            "remove_failed",
+            "Eintrag konnte nicht vom Merkzettel entfernt werden.",
+        )
+        return
     connection.send_result(
         msg["id"],
         {"removed": removed, "dashboard": coordinator.build_dashboard_payload()},

@@ -242,7 +242,14 @@ def _async_register_services(hass: HomeAssistant) -> None:
 
     async def handle_remove_from_wishlist(call: ServiceCall) -> None:
         coordinator = _resolve_coordinator(hass, call.data.get("entry_id"))
-        await coordinator.async_remove_wishlist_item(call.data["key"])
+        try:
+            removed = await coordinator.async_remove_wishlist_item(call.data["key"])
+        except LibraryError as err:
+            raise HomeAssistantError(str(err)) from err
+        if not removed:
+            raise HomeAssistantError(
+                "Eintrag konnte nicht vom Merkzettel entfernt werden."
+            )
 
     async def handle_reserve_item(call: ServiceCall) -> dict[str, Any]:
         if not call.data.get("confirm", False):

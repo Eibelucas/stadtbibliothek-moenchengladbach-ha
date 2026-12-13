@@ -574,7 +574,7 @@ class SetupEntryTests(unittest.TestCase):
             await init_mod._async_register_lovelace_resource(fake_hass)
             self.assertTrue(fake_res.load_called)
             self.assertEqual(len(fake_res._items), 2)
-            self.assertIn("stadtbibliothek-moenchengladbach-card.js?v=0.4.3", fake_res._items[1]["url"])
+            self.assertIn("stadtbibliothek-moenchengladbach-card.js?v=0.4.4", fake_res._items[1]["url"])
 
             await init_mod._async_register_lovelace_resource(fake_hass)
             self.assertEqual(len(fake_res._items), 2)

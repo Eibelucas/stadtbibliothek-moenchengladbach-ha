@@ -7,6 +7,7 @@ from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 import hashlib
 import html as html_lib
+import logging
 import re
 from typing import Any
 from urllib.parse import quote_plus, urljoin
@@ -27,6 +28,7 @@ from .const import (
 
 _HTTP_TIMEOUT = ClientTimeout(total=45)
 _FORM_TIMEOUT = ClientTimeout(total=60)
+_LOGGER = logging.getLogger(__name__)
 
 
 class LibraryError(Exception):
@@ -547,17 +549,151 @@ class LibraryClient:
         feedback = result_soup.select_one(".feedbackPanelERROR")
         return feedback is None
 
+    @staticmethod
+    def _is_delete_control(el: Tag) -> bool:
+        """Return whether an HTML link/button looks like a delete/remove action."""
+        classes = " ".join(el.get("class", [])).casefold()
+        if any(
+            token in classes
+            for token in (
+                "medialistlink-toolbar-remove",
+                "arena-delete",
+                "delete-link",
+                "remove",
+            )
+        ):
+            return True
+        attrs = " ".join(
+            str(el.get(attr, ""))
+            for attr in ("href", "onclick", "title", "aria-label", "value", "name")
+        ).casefold()
+        label = el.get_text(" ", strip=True).casefold()
+        combined = f"{label} {attrs}"
+        if any(skip in combined for skip in ("addtomymedia", "arena-add-basket", "reserv")):
+            return False
+        return any(
+            word in combined
+            for word in ("lösch", "loesch", "entfern", "delete", "remove")
+        )
+
+    @classmethod
+    def _find_delete_control(cls, root: Tag) -> Tag | None:
+        """Find a delete/remove link or button inside a container."""
+        for selector in (
+            "a.arena-delete",
+            "a.arena-delete-link",
+            "a.mediaListLink-toolbar-remove",
+            "div.mediaList-action a",
+            "a[href*='delete']",
+            "a[onclick*='delete']",
+            "a[href*='remove']",
+            "a[onclick*='remove']",
+            "input[name*='delete']",
+            "input[name*='remove']",
+        ):
+            for el in root.select(selector):
+                if cls._is_delete_control(el):
+                    return el
+        for el in root.select("a, button, input[type='submit'], input[type='button']"):
+            if cls._is_delete_control(el):
+                return el
+        return None
+
+    async def _async_invoke_remove_control(
+        self,
+        control: Tag,
+        *,
+        form: Tag | None = None,
+        checkbox: Tag | None = None,
+    ) -> BeautifulSoup:
+        """Execute a Wicket AJAX link, AjaxSubmitLink, form POST or regular link."""
+        onclick = str(control.get("onclick", ""))
+        form_data: dict[str, str] = {}
+        if form is not None:
+            for field in form.select("input[name]"):
+                field_type = str(field.get("type", "text")).lower()
+                if field_type in {"submit", "button", "image", "reset"}:
+                    continue
+                if field_type in {"checkbox", "radio"} and field is not checkbox:
+                    continue
+                form_data[str(field["name"])] = str(field.get("value", ""))
+            if checkbox is not None and checkbox.get("name"):
+                form_data[str(checkbox["name"])] = str(checkbox.get("value", "on"))
+
+        submit_call = self._extract_wicket_submit_call(onclick)
+        if submit_call is not None:
+            submit_url, submit_name = submit_call
+            payload = dict(form_data)
+            if submit_name:
+                payload[submit_name] = "1"
+            elif control.get("name"):
+                payload[str(control["name"])] = str(control.get("value", "1"))
+            ajax_xml = await self._async_post_wicket_ajax(submit_url, payload)
+            return self._parse_wicket_ajax_components(ajax_xml)
+
+        post_urls = self._extract_wicket_post_urls(onclick)
+        if post_urls:
+            payload = dict(form_data)
+            if control.get("name"):
+                payload[str(control["name"])] = str(control.get("value", "1"))
+            ajax_xml = await self._async_post_wicket_ajax(post_urls[0], payload)
+            return self._parse_wicket_ajax_components(ajax_xml)
+
+        ajax_urls = self._extract_wicket_ajax_urls(onclick)
+        if ajax_urls:
+            ajax_xml = await self._async_get_wicket_ajax(ajax_urls[0])
+            return self._parse_wicket_ajax_components(ajax_xml)
+
+        if form is not None and form.get("action") and (
+            checkbox is not None or control.name != "a"
+        ):
+            payload = dict(form_data)
+            if control.get("name"):
+                payload[str(control["name"])] = str(control.get("value", "1"))
+            return await self._async_post_form(str(form["action"]), payload)
+
+        href = str(control.get("href", ""))
+        if href and href != "#":
+            return await self._async_get_absolute_url(urljoin(BASE_URL, href))
+
+        raise LibraryError("Lösch-Aktion konnte auf der Merkliste nicht ausgelöst werden.")
+
+    async def _async_maybe_confirm_delete(
+        self, response_soup: BeautifulSoup
+    ) -> BeautifulSoup:
+        """If Axiell returns a confirmation prompt after delete, confirm it."""
+        self._raise_if_feedback_error(response_soup)
+        for btn in response_soup.select(
+            "a, button, input[type='submit'], input[type='button']"
+        ):
+            label = (
+                btn.get_text(" ", strip=True) or str(btn.get("value", ""))
+            ).casefold()
+            classes = " ".join(btn.get("class", [])).casefold()
+            if any(cancel in label for cancel in ("abbrech", "nein", "cancel")):
+                continue
+            if label in {"ja", "ok", "bestätigen", "löschen", "entfernen", "confirm"} or (
+                "confirm" in classes
+            ):
+                parent_form = btn.find_parent("form")
+                return await self._async_invoke_remove_control(
+                    btn, form=parent_form
+                )
+        return response_soup
+
     async def async_remove_from_axiell_wishlist(
         self, *, record_id: str | None = None, title: str | None = None
     ) -> bool:
-        """Best-effort removal of an item from the Axiell media list."""
+        """Remove an item from the Axiell media list via item action or toolbar form."""
         overview = await self._async_ensure_logged_in()
         page = await self._async_find_wishlist_page(overview)
         if page is None:
+            _LOGGER.debug("Axiell wishlist page could not be located for removal")
             return False
         containers = page.select(
             "div.arena-library-record, article.arena-library-record, "
-            "div[class*='media-list'] div[class*='record']"
+            "div[class*='media-list'] div[class*='record'], "
+            "div[class*='mediaList'] div.arena-record"
         )
         for item in containers:
             item_record_id = self._text(item, "span.arena-record-id")
@@ -570,20 +706,94 @@ class LibraryClient:
             )
             if not matched:
                 continue
-            remove_link = item.select_one(
-                "a.mediaListLink-toolbar-remove, a[href*='remove'], a[onclick*='remove']"
+
+            row_scope = item.find_parent(["tr", "li"]) or item.find_parent(
+                "div", class_=re.compile(r"arena-record-container|arena-record")
+            ) or item
+
+            # Strategy 1: direct per-item delete/remove link or button
+            direct_control = self._find_delete_control(item)
+            if direct_control is None and row_scope is not item:
+                direct_control = self._find_delete_control(row_scope)
+            if direct_control is not None:
+                res_soup = await self._async_invoke_remove_control(
+                    direct_control, form=direct_control.find_parent("form")
+                )
+                await self._async_maybe_confirm_delete(res_soup)
+                return True
+
+            # Strategy 2: item checkbox/select toggle + toolbar remove button in form/portlet
+            checkbox = (
+                item.select_one("input[type='checkbox'][name]")
+                or row_scope.select_one("input[type='checkbox'][name]")
             )
-            if remove_link is None:
-                continue
-            onclick = str(remove_link.get("onclick", ""))
-            ajax_urls = self._extract_wicket_ajax_urls(onclick)
-            if ajax_urls:
-                await self._async_get_wicket_ajax(ajax_urls[0])
+            select_toggle = (
+                item.select_one("a.arena-check, a.arena-fallback-checkbox")
+                or row_scope.select_one("a.arena-check, a.arena-fallback-checkbox")
+            )
+            form = (
+                checkbox.find_parent("form")
+                if checkbox is not None
+                else (
+                    item.find_parent("form")
+                    or page.select_one(
+                        "div[class*='mediaList'] form, div[class*='media-list'] form"
+                    )
+                )
+            )
+
+            # Trigger server-side AJAX selection if the checkbox/toggle uses Wicket AJAX
+            if checkbox is not None:
+                cb_js = f"{checkbox.get('onclick', '')} {checkbox.get('onchange', '')}"
+                cb_post = self._extract_wicket_post_urls(cb_js)
+                cb_get = self._extract_wicket_ajax_urls(cb_js)
+                if cb_post and checkbox.get("name"):
+                    await self._async_post_wicket_ajax(
+                        cb_post[0],
+                        {str(checkbox["name"]): str(checkbox.get("value", "on"))},
+                    )
+                elif cb_get:
+                    await self._async_get_wicket_ajax(cb_get[0])
+            elif select_toggle is not None:
+                toggle_urls = self._extract_wicket_ajax_urls(
+                    str(select_toggle.get("onclick", ""))
+                )
+                if toggle_urls:
+                    await self._async_get_wicket_ajax(toggle_urls[0])
+                elif select_toggle.get("href"):
+                    await self._async_get_absolute_url(
+                        urljoin(BASE_URL, str(select_toggle["href"]))
+                    )
+
+            toolbar_scope = (
+                form
+                or item.find_parent(
+                    "div", class_=re.compile(r"mediaList|media-list|portlet")
+                )
+                or page
+            )
+            toolbar_control = self._find_delete_control(toolbar_scope)
+            if toolbar_control is not None:
+                res_soup = await self._async_invoke_remove_control(
+                    toolbar_control, form=form, checkbox=checkbox
+                )
+                await self._async_maybe_confirm_delete(res_soup)
                 return True
-            href = str(remove_link.get("href", ""))
-            if href:
-                await self._async_get_absolute_url(urljoin(BASE_URL, href))
-                return True
+
+            if _LOGGER.isEnabledFor(logging.DEBUG):
+                controls = [
+                    (
+                        el.name,
+                        el.get("class"),
+                        el.get("title") or el.get("aria-label") or el.get_text(" ", strip=True)[:40],
+                    )
+                    for el in toolbar_scope.select("a, button, input")[:25]
+                ]
+                _LOGGER.debug(
+                    "No Axiell wishlist delete control matched; visible controls: %s",
+                    controls,
+                )
+            return False
         return False
 
     async def async_reserve_item(
@@ -1153,6 +1363,23 @@ class LibraryClient:
             cls._decode_wicket_url(match.group(1))
             for match in re.finditer(r"""wicketAjaxGet\(\s*["']([^"']+)["']""", text)
         ]
+
+    @classmethod
+    def _extract_wicket_post_urls(cls, text: str) -> list[str]:
+        return [
+            cls._decode_wicket_url(match.group(1))
+            for match in re.finditer(r"""wicketAjaxPost\(\s*["']([^"']+)["']""", text)
+        ]
+
+    @classmethod
+    def _extract_wicket_submit_call(cls, text: str) -> tuple[str, str | None] | None:
+        match = re.search(
+            r"""wicketSubmitFormById\(\s*["'][^"']*["']\s*,\s*["']([^"']+)["'](?:\s*,\s*["']([^"']*)["'])?""",
+            text,
+        )
+        if match is None:
+            return None
+        return cls._decode_wicket_url(match.group(1)), match.group(2) or None
 
     @classmethod
     def _extract_holdings_ajax_url(cls, html: str) -> str | None:

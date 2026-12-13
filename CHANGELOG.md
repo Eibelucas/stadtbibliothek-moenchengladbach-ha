@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.4.4 - 2026-12-13
+
+### Behoben
+
+- Löschen von Einträgen aus dem Online-Merkzettel (Axiell Arena) um Unterstützung
+  für Checkbox-Auswahl + Toolbar-Formular (`mediaListLink-toolbar-remove`,
+  `wicketSubmitFormById`, `wicketAjaxPost`), direkte `a.arena-delete`-Buttons
+  sowie Bestätigungsdialoge erweitert.
+- Meldet nun ehrlich einen Fehler in Karte/To-Do-Liste, falls Axiell einen
+  Eintrag nicht entfernt, statt fälschlich Erfolg anzuzeigen.
+
 ## 0.4.3 - 2026-12-13
 
 ### Entfernt
