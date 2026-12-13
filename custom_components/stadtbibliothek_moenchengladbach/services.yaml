@@ -1,0 +1,177 @@
+search_catalog:
+  name: Katalog durchsuchen
+  description: Durchsucht den Katalog der Stadtbibliothek Mönchengladbach inklusive Filial-Verfügbarkeit und Regalstandorten.
+  fields:
+    query:
+      name: Suchbegriff
+      description: Titel, Autor, ISBN oder Stichwort.
+      required: true
+      example: "Dr. Stone"
+      selector:
+        text:
+    limit:
+      name: Maximale Treffer
+      description: Maximale Anzahl zurückgegebener Suchergebnisse.
+      default: 10
+      selector:
+        number:
+          min: 1
+          max: 25
+          mode: box
+    include_holdings:
+      name: Standorte laden
+      description: Live-Verfügbarkeit und Regalstandorte der Top-Treffer mit abrufen.
+      default: true
+      selector:
+        boolean:
+    entry_id:
+      name: Konto-Eintrag
+      description: Optionaler Config-Entry-Bezeichner bei mehreren Bibliothekskonten.
+      selector:
+        text:
+
+get_item_holdings:
+  name: Standorte und Verfügbarkeit abrufen
+  description: Liest alle Filial-Exemplare, Regalstandorte und Rückgabedaten für ein Medium aus.
+  fields:
+    detail_url:
+      name: Detail-URL
+      description: Vollständige Axiell-Detail-URL des Mediums.
+      selector:
+        text:
+    record_id:
+      name: Datensatz-ID
+      description: Axiell-Record-UUID des Mediums.
+      selector:
+        text:
+    entry_id:
+      name: Konto-Eintrag
+      description: Optionaler Config-Entry-Bezeichner bei mehreren Bibliothekskonten.
+      selector:
+        text:
+
+renew_loan:
+  name: Medium verlängern
+  description: Verlängert ein einzelnes ausgeliehenes Medium anhand seines Schlüssels.
+  fields:
+    loan_key:
+      name: Ausleih-Schlüssel
+      description: Schlüssel (`key`) der Ausleihe aus dem Ausleihen-Sensor.
+      required: true
+      selector:
+        text:
+    entry_id:
+      name: Konto-Eintrag
+      description: Optionaler Config-Entry-Bezeichner bei mehreren Bibliothekskonten.
+      selector:
+        text:
+
+renew_all:
+  name: Alle verlängerbaren Medien verlängern
+  description: Verlängert alle derzeit verlängerbaren Ausleihen nacheinander.
+  fields:
+    entry_id:
+      name: Konto-Eintrag
+      description: Optionaler Config-Entry-Bezeichner bei mehreren Bibliothekskonten.
+      selector:
+        text:
+
+add_to_wishlist:
+  name: Zum Merkzettel hinzufügen
+  description: Fügt ein Medium zum Merkzettel (inkl. Home-Assistant-To-Do-Liste) und optional im Axiell-Konto hinzu.
+  fields:
+    title:
+      name: Titel
+      description: Titel des Mediums.
+      required: true
+      selector:
+        text:
+    record_id:
+      name: Datensatz-ID
+      description: Optionale Axiell-Record-UUID.
+      selector:
+        text:
+    author:
+      name: Autor
+      description: Optionaler Autor.
+      selector:
+        text:
+    media_type:
+      name: Medientyp
+      description: Optionaler Medientyp (z. B. Buch, Playstation-Spiel).
+      selector:
+        text:
+    detail_url:
+      name: Detail-URL
+      description: Optionale Axiell-Detail-URL für Live-Verfügbarkeit.
+      selector:
+        text:
+    cover_url:
+      name: Cover-URL
+      description: Optionale Cover-Bildadresse.
+      selector:
+        text:
+    sync_axiell:
+      name: Mit Axiell synchronisieren
+      description: Versucht zusätzlich, das Medium im Online-Merkzettel der Stadtbibliothek zu speichern.
+      default: true
+      selector:
+        boolean:
+    entry_id:
+      name: Konto-Eintrag
+      description: Optionaler Config-Entry-Bezeichner bei mehreren Bibliothekskonten.
+      selector:
+        text:
+
+remove_from_wishlist:
+  name: Vom Merkzettel entfernen
+  description: Entfernt ein Medium vom Merkzettel und aus der To-Do-Liste.
+  fields:
+    key:
+      name: Merkzettel-Schlüssel
+      description: Schlüssel (`key`) des Merkzettel-Eintrags.
+      required: true
+      selector:
+        text:
+    entry_id:
+      name: Konto-Eintrag
+      description: Optionaler Config-Entry-Bezeichner bei mehreren Bibliothekskonten.
+      selector:
+        text:
+
+reserve_item:
+  name: Medium vorbestellen
+  description: Bestellt ein Medium über das angemeldete Bibliothekskonto verbindlich vor. Erfordert explizite Bestätigung.
+  fields:
+    confirm:
+      name: Verbindlich bestätigen
+      description: Muss auf `true` gesetzt werden, um eine versehentliche Vorbestellung zu verhindern.
+      required: true
+      default: false
+      selector:
+        boolean:
+    detail_url:
+      name: Detail-URL
+      description: Vollständige Axiell-Detail-URL des Mediums.
+      selector:
+        text:
+    record_id:
+      name: Datensatz-ID
+      description: Axiell-Record-UUID des Mediums.
+      selector:
+        text:
+    pickup_branch:
+      name: Abholfiliale
+      description: Gewünschte Abholfiliale (Standard aus den Integrationsoptionen).
+      selector:
+        select:
+          options:
+            - "Zentralbibliothek Carl Brandts Haus"
+            - "Stadtteilbibliothek Rheydt"
+            - "Schul- und Stadtteilbibliothek Rheindahlen"
+            - "Schul- und Stadtteilbibliothek Giesenkirchen"
+    entry_id:
+      name: Konto-Eintrag
+      description: Optionaler Config-Entry-Bezeichner bei mehreren Bibliothekskonten.
+      selector:
+        text:

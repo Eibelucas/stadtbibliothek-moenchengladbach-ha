@@ -15,6 +15,14 @@
         "data": {
           "password": "Neues Passwort oder PIN"
         }
+      },
+      "reconfigure": {
+        "title": "Bibliothekskonto neu konfigurieren",
+        "description": "Aktualisiere Ausweisnummer oder Passwort für dein Konto.",
+        "data": {
+          "username": "Ausweisnummer",
+          "password": "Passwort oder PIN"
+        }
       }
     },
     "error": {
@@ -23,17 +31,30 @@
       "unknown": "Unerwarteter Fehler. Details stehen im Protokoll."
     },
     "abort": {
-      "already_configured": "Dieses Bibliothekskonto ist bereits eingerichtet."
+      "already_configured": "Dieses Bibliothekskonto ist bereits eingerichtet.",
+      "wrong_account": "Die Ausweisnummer gehört nicht zu diesem Konto."
     }
   },
   "options": {
     "step": {
       "init": {
-        "title": "Aktualisierung",
+        "title": "Einstellungen",
         "data": {
-          "update_mode": "Aktualisierungsrate",
+          "update_mode": "Aktualisierungsmodus",
+          "update_interval_hours": "Intervall (bei benutzerdefiniertem Intervall)",
+          "daily_update_time": "Uhrzeit (bei täglicher Aktualisierung)",
           "reminder_days": "Erinnerung vor Fälligkeit",
-          "excluded_branches": "Ausgeschlossene Standorte"
+          "excluded_branches": "Ausgeschlossene Standorte",
+          "default_pickup_branch": "Standard-Abholfiliale für Vorbestellungen",
+          "notify_service": "Zusätzlicher Benachrichtigungsdienst",
+          "auto_renew": "Automatisch vor Fälligkeit verlängern",
+          "auto_renew_days": "Auto-Verlängerung X Tage vor Fälligkeit",
+          "watchlist_queries": "Such-Watchlists (ein Suchbegriff pro Zeile)"
+        },
+        "data_description": {
+          "notify_service": "Optional, z. B. notify.mobile_app_handy (leer = nur Home-Assistant-Benachrichtigung).",
+          "auto_renew": "Standardmäßig aus. Wenn aktiv, werden verlängerbare Medien automatisch kurz vor Ablauf verlängert.",
+          "watchlist_queries": "Maximal 5 Begriffe (z. B. Manga- oder Buchreihen). Meldet automatisch neue Katalogtreffer."
         }
       }
     }
@@ -42,14 +63,40 @@
     "update_mode": {
       "options": {
         "hourly": "Stündlich",
-        "daily": "Einmal täglich um 23:00 Uhr"
+        "interval": "Alle X Stunden",
+        "daily": "Einmal täglich zur gewählten Uhrzeit"
       }
     }
   },
   "entity": {
+    "binary_sensor": {
+      "overdue": {
+        "name": "Überfällig"
+      },
+      "due_soon": {
+        "name": "Bald fällig"
+      },
+      "reservation_ready": {
+        "name": "Abholbereit"
+      },
+      "has_fees": {
+        "name": "Offene Gebühren vorhanden"
+      },
+      "wishlist_available": {
+        "name": "Merkzettel verfügbar"
+      }
+    },
     "button": {
       "refresh": {
         "name": "Daten aktualisieren"
+      },
+      "renew_all": {
+        "name": "Alle verlängerbaren Medien verlängern"
+      }
+    },
+    "calendar": {
+      "library_calendar": {
+        "name": "Termine"
       }
     },
     "sensor": {
@@ -58,6 +105,9 @@
       },
       "next_due_date": {
         "name": "Nächste Fälligkeit"
+      },
+      "days_until_due": {
+        "name": "Tage bis nächste Fälligkeit"
       },
       "fees": {
         "name": "Offene Gebühren"
@@ -80,8 +130,16 @@
       "wishlist_available_count": {
         "name": "Merkzettel verfügbar"
       },
+      "watchlist_count": {
+        "name": "Such-Watchlist Treffer"
+      },
       "last_successful_update": {
         "name": "Letzter erfolgreicher Abruf"
+      }
+    },
+    "todo": {
+      "wishlist_todo": {
+        "name": "Merkzettel"
       }
     }
   }

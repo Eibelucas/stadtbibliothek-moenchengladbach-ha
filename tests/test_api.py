@@ -143,6 +143,163 @@ class LibraryParserTests(unittest.TestCase):
         self.assertEqual(len(requested), 5)
         self.assertEqual(sum(item.available is True for item in result), 5)
 
+    def test_extract_holdings_ajax_url(self) -> None:
+        html = r"""
+        <script>
+        Wicket.Event.add(window,"domready",function(event){
+          var wcall=wicketAjaxGet("https://moenchengladbach.arena.axiell.de/results?p_p_id\x3dcrDetailWicket_WAR_arenaportlet\x26p_p_lifecycle\x3d2\x26p_p_resource_id\x3d%2FcrDetailWicket%2F%3Fwicket%3Ainterface%3D%3A0%3ArecordPanel%3AholdingsPanel%3A%3AIBehaviorListener%3A0%3A");
+        });
+        </script>
+        """
+        url = self.client._extract_holdings_ajax_url(html)
+        self.assertIsNotNone(url)
+        assert url is not None
+        self.assertIn("p_p_id=crDetailWicket_WAR_arenaportlet", url)
+        self.assertIn("holdingsPanel", url)
+        self.assertNotIn(r"\x3d", url)
+
+    def test_parse_holdings_ajax_with_branch_filter(self) -> None:
+        xml = """<?xml version="1.0" encoding="UTF-8"?>
+        <ajax-response><component id="id1"><![CDATA[
+        <div class="arena-holding-hyper-container">
+          <div class="arena-holding-container">
+            <a><span class="arena-holding-link">Zentralbibliothek</span></a>
+          </div>
+          <div class="arena-holding-child-container">
+            <div class="arena-row">
+              <div class="arena-holding-department"><span class="arena-value">Zentralbibliothek</span></div>
+              <div class="arena-holding-shelf-mark"><span class="arena-value">mangas Dr. St - UG Regal 25</span></div>
+              <div class="arena-availability-right"><span class="availableForLoan">ausleihbar</span></div>
+            </div>
+          </div>
+        </div>
+        <div class="arena-holding-hyper-container">
+          <div class="arena-holding-container">
+            <a><span class="arena-holding-link">Stadtteilbibliothek Rheydt</span></a>
+          </div>
+          <div class="arena-holding-child-container">
+            <div class="arena-row">
+              <div class="arena-holding-department"><span class="arena-value">Stadtteilbibliothek Rheydt</span></div>
+              <div class="arena-holding-shelf-mark"><span class="arena-value">Jugend Regal 2</span></div>
+              <div class="arena-availability-right"><span class="onLoan">ausgeliehen bis 20.12.2026</span></div>
+            </div>
+          </div>
+        </div>
+        ]]></component></ajax-response>
+        """
+        client = api.LibraryClient(
+            None,
+            "user",
+            "password",
+            excluded_branches={"Stadtteilbibliothek Rheydt"},
+        )
+        holdings = asyncio.run(client._async_parse_holdings_ajax(xml))
+
+        self.assertEqual(len(holdings), 2)
+        self.assertEqual(holdings[0].branch, "Zentralbibliothek")
+        self.assertEqual(holdings[0].shelf_mark, "mangas Dr. St - UG Regal 25")
+        self.assertIs(holdings[0].available, True)
+        self.assertFalse(holdings[0].excluded)
+        self.assertTrue(holdings[1].excluded)
+        self.assertIs(holdings[1].available, False)
+
+        available, summary = client._summarize_holdings(holdings)
+        self.assertIs(available, True)
+        assert summary is not None
+        self.assertIn("UG Regal 25", summary)
+        self.assertNotIn("Rheydt", summary)
+
+    def test_parse_search_results_and_total_hits(self) -> None:
+        soup = BeautifulSoup(
+            """
+            <div class="arena-results-hits">1-10 von 12</div>
+            <div class="arena-record">
+              <span class="arena-record-id">f1b69371-9495-4141-8450-b3cc8ef776f9</span>
+              <div class="arena-record-cover">
+                <img src="/o/arena-portlet/portletResources?resource=resourceCover&amp;recordId=f1b69371"/>
+              </div>
+              <div class="arena-record-details">
+                <span class="mediaclass-label">Buch</span>
+                <div class="arena-record-title">
+                  <a href="/results?p_p_id=crDetailWicket_WAR_arenaportlet"><span>Dr. Stone. 1., Stone World</span></a>
+                </div>
+                <div class="arena-record-author"><span class="arena-value">Inagaki, Riichirō</span></div>
+                <div class="arena-record-year"><span class="arena-value">2019</span></div>
+                <div class="arena-record-shelf"><span class="arena-value">mangas Dr. St</span></div>
+                <div class="arena-record-media"><span class="arena-value">Buch</span></div>
+                <div class="arena-record-edition"><span class="arena-value">7. Aufl</span></div>
+              </div>
+            </div>
+            """,
+            "html.parser",
+        )
+        self.assertEqual(self.client._parse_total_hits(soup), 12)
+        items = self.client._parse_search_results(soup)
+        self.assertEqual(len(items), 1)
+        item = items[0]
+        self.assertEqual(item.record_id, "f1b69371-9495-4141-8450-b3cc8ef776f9")
+        self.assertEqual(item.title, "Dr. Stone. 1., Stone World")
+        self.assertEqual(item.author, "Inagaki, Riichirō")
+        self.assertEqual(item.shelf_mark, "mangas Dr. St")
+        self.assertEqual(item.year, "2019")
+        self.assertTrue(item.cover_url and item.cover_url.startswith("https://"))
+        self.assertTrue(item.detail_url and "crDetailWicket" in item.detail_url)
+
+    def test_select_branch_option_matches_pickup_branch(self) -> None:
+        soup = BeautifulSoup(
+            """
+            <select name="branch">
+              <option value="2">Stadtteilbibliothek Rheydt</option>
+              <option value="1">Zentralbibliothek</option>
+            </select>
+            """,
+            "html.parser",
+        )
+        select_el = soup.select_one("select")
+        assert select_el is not None
+        value = self.client._select_branch_option(
+            select_el, "Zentralbibliothek Carl Brandts Haus"
+        )
+        self.assertEqual(value, "1")
+
+    def test_merge_wishlists_deduplicates_by_record_id(self) -> None:
+        axiell_item = api.LibraryWishlistItem(
+            key="rec-1",
+            record_id="rec-1",
+            title="Dr. Stone 1",
+            author=None,
+            media_type="Buch",
+            detail_url=None,
+            available=True,
+            availability_text="verfügbar",
+            source="axiell",
+        )
+        local_dup = api.LibraryWishlistItem(
+            key="rec-1",
+            record_id="rec-1",
+            title="Dr. Stone 1",
+            author=None,
+            media_type="Buch",
+            detail_url=None,
+            available=None,
+            availability_text=None,
+            source="local",
+        )
+        local_new = api.LibraryWishlistItem(
+            key="rec-2",
+            record_id="rec-2",
+            title="Mein*Star 17",
+            author=None,
+            media_type="Buch",
+            detail_url=None,
+            available=None,
+            availability_text=None,
+            source="local",
+        )
+        merged = self.client._merge_wishlists([axiell_item], [local_dup, local_new])
+        self.assertEqual([item.key for item in merged], ["rec-1", "rec-2"])
+        self.assertEqual(merged[0].source, "axiell")
+
 
 if __name__ == "__main__":
     unittest.main()

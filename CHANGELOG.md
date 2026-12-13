@@ -1,5 +1,41 @@
 # Changelog
 
+## 0.4.0 - 2026-12-13
+
+### Hinzugefügt
+
+- **Dashboard-Karte (`custom:stadtbibliothek-moenchengladbach-card`)**, automatisch
+  von der Integration ausgeliefert und registriert:
+  - Katalogsuche oben mit Cover, Live-Verfügbarkeit und genauen Filial-/Regalstandorten.
+  - Direktes Hinzufügen zum Merkzettel (inkl. Synchronisierung mit der HA-To-Do-Liste).
+  - Vorbestellen-Funktion mit Abholfilial-Auswahl und verbindlichem Bestätigungsdialog.
+  - Kompakte Konto-Übersicht für Ausleihen (inkl. Einzel- & Sammel-Verlängerung),
+    offene Gebühren, Reservierungen und Merkzettel.
+- **To-Do-Liste (`todo`)** für den Merkzettel: neue Einträge werden automatisch im
+  Katalog nachgeschlagen, verfolgt und können abgehakt oder entfernt werden.
+- **Kalender (`calendar`)** für Rückgabefristen der Ausleihen und Abholfristen von
+  Reservierungen.
+- **Binary-Sensoren (`binary_sensor`)** für Überfällig, Bald fällig, Abholbereit,
+  offene Gebühren und verfügbare Merkzettel-Medien.
+- **Sensoren & Buttons:** `Tage bis nächste Fälligkeit`, `Such-Watchlist Treffer`,
+  strukturierte Listen-Attribute auf Summen-Sensoren sowie Button
+  `Alle verlängerbaren Medien verlängern`.
+- **Services & Events:** `search_catalog`, `get_item_holdings`, `renew_loan`,
+  `renew_all`, `add_to_wishlist`, `remove_from_wishlist` und `reserve_item`
+  (mit Pflicht-Bestätigung) sowie Home-Assistant-Events und optionaler
+  Push-Benachrichtigungsdienst (`notify.*`).
+- **Optionen & Komfort:** Frei wählbare tägliche Uhrzeit oder Stunden-Intervall,
+  Standard-Abholfiliale, Such-Watchlists für neue Katalogtitel, optionales
+  Auto-Verlängern (standardmäßig aus), Reconfigure-Flow und Diagnostics-Export.
+
+### Behoben
+
+- Wicket-AJAX-Bestandsabfrage (`holdingsPanel`) auf Axiell-Detailseiten implementiert,
+  sodass Merkzettel-Verfügbarkeit, Filiale und Regalstandort zuverlässig erkannt werden.
+- `brand/icon.png` auf 256×256 skaliert (`brand/icon@2x.png` in 512×512 ergänzt),
+  `categories` im Manifest hinterlegt und `Letzter erfolgreicher Abruf` als
+  Diagnose-Entität markiert.
+
 ## 0.3.4 - 2026-12-13
 
 ### Behoben

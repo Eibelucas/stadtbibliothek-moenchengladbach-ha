@@ -1,4 +1,4 @@
-"""Renewal buttons for Stadtbibliothek Mönchengladbach."""
+"""Buttons for Stadtbibliothek Mönchengladbach."""
 
 from __future__ import annotations
 
@@ -21,12 +21,17 @@ async def async_setup_entry(
     entry: ConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
-    """Set up one renewal button per loan."""
+    """Set up refresh, renew-all and per-loan renewal buttons."""
     coordinator: LibraryCoordinator = hass.data[DOMAIN][entry.entry_id]
     known: set[str] = set()
     registry = er.async_get(hass)
 
-    async_add_entities([LibraryRefreshButton(coordinator, entry)])
+    async_add_entities(
+        [
+            LibraryRefreshButton(coordinator, entry),
+            LibraryRenewAllButton(coordinator, entry),
+        ]
+    )
 
     @callback
     def add_new_buttons() -> None:
@@ -36,6 +41,9 @@ async def async_setup_entry(
         active_unique_ids = {
             f"{entry.entry_id}_renew_{loan_key}" for loan_key in current
         }
+        static_unique_ids = {
+            f"{entry.entry_id}_renew_all",
+        }
         prefix = f"{entry.entry_id}_renew_"
         for entity_entry in er.async_entries_for_config_entry(
             registry, entry.entry_id
@@ -43,6 +51,7 @@ async def async_setup_entry(
             if (
                 entity_entry.domain == "button"
                 and entity_entry.unique_id.startswith(prefix)
+                and entity_entry.unique_id not in static_unique_ids
                 and entity_entry.unique_id not in active_unique_ids
             ):
                 registry.async_remove(entity_entry.entity_id)
@@ -79,6 +88,41 @@ class LibraryRefreshButton(CoordinatorEntity[LibraryCoordinator], ButtonEntity):
     async def async_press(self) -> None:
         """Request an immediate coordinator refresh."""
         await self.coordinator.async_request_refresh()
+
+
+class LibraryRenewAllButton(CoordinatorEntity[LibraryCoordinator], ButtonEntity):
+    """Renew all currently renewable checked-out media at once."""
+
+    _attr_has_entity_name = True
+    _attr_translation_key = "renew_all"
+    _attr_icon = "mdi:book-refresh-outline"
+
+    def __init__(self, coordinator: LibraryCoordinator, entry: ConfigEntry) -> None:
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{entry.entry_id}_renew_all"
+        self._attr_device_info = DeviceInfo(
+            entry_type=DeviceEntryType.SERVICE,
+            identifiers={(DOMAIN, entry.entry_id)},
+            name="Stadtbibliothek Mönchengladbach",
+            manufacturer="Axiell",
+            configuration_url="https://moenchengladbach.arena.axiell.de/protected/my-account/overview",
+        )
+
+    @property
+    def available(self) -> bool:
+        return super().available and any(
+            loan.renewable for loan in self.coordinator.data.loans
+        )
+
+    async def async_press(self) -> None:
+        """Renew every renewable loan and refresh account data."""
+        try:
+            result = await self.coordinator.async_renew_all()
+        except LibraryError as err:
+            raise HomeAssistantError(str(err)) from err
+        if result["failed"] and not result["renewed"]:
+            errors = ", ".join(item["error"] for item in result["failed"])
+            raise HomeAssistantError(f"Verlängerung fehlgeschlagen: {errors}")
 
 
 class LibraryRenewButton(CoordinatorEntity[LibraryCoordinator], ButtonEntity):

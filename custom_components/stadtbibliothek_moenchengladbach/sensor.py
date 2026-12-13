@@ -4,14 +4,19 @@ from __future__ import annotations
 
 from decimal import Decimal
 
-from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
+from homeassistant.components.sensor import (
+    SensorDeviceClass,
+    SensorEntity,
+    SensorStateClass,
+)
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import CURRENCY_EURO
+from homeassistant.const import CURRENCY_EURO, EntityCategory
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
+from homeassistant.util import dt as dt_util
 
 from .api import LibraryLoan, LibraryReservation, LibraryWishlistItem
 from .const import DOMAIN
@@ -97,14 +102,13 @@ async def async_setup_entry(
                 reservation.key for reservation in new_reservations
             )
             known_wishlist.update(item.key for item in new_wishlist)
-            async_add_entities(
-                entities
-            )
+            async_add_entities(entities)
 
     async_add_entities(
         [
             LibraryLoanCountSensor(coordinator, entry),
             LibraryNextDueSensor(coordinator, entry),
+            LibraryDaysUntilDueSensor(coordinator, entry),
             LibraryFeesSensor(coordinator, entry),
             LibraryReservationCountSensor(coordinator, entry),
             LibraryReadyReservationCountSensor(coordinator, entry),
@@ -112,6 +116,7 @@ async def async_setup_entry(
             LibraryHistorySensor(coordinator, entry),
             LibraryWishlistCountSensor(coordinator, entry),
             LibraryWishlistAvailableCountSensor(coordinator, entry),
+            LibraryWatchlistCountSensor(coordinator, entry),
             LibraryLastSuccessfulUpdateSensor(coordinator, entry),
         ]
     )
@@ -137,10 +142,11 @@ class LibraryEntity(CoordinatorEntity[LibraryCoordinator], SensorEntity):
 
 
 class LibraryLoanCountSensor(LibraryEntity):
-    """Number of checked-out media."""
+    """Number of checked-out media with structured loan list attribute."""
 
     _attr_translation_key = "loan_count"
     _attr_icon = "mdi:bookshelf"
+    _attr_state_class = SensorStateClass.MEASUREMENT
 
     def __init__(self, coordinator: LibraryCoordinator, entry: ConfigEntry) -> None:
         super().__init__(coordinator, entry)
@@ -149,6 +155,30 @@ class LibraryLoanCountSensor(LibraryEntity):
     @property
     def native_value(self) -> int:
         return len(self.coordinator.data.loans)
+
+    @property
+    def extra_state_attributes(self):
+        today = dt_util.now().date()
+        return {
+            "entry_id": self._entry.entry_id,
+            "loans": [
+                {
+                    "key": loan.key,
+                    "title": loan.title,
+                    "author": loan.author,
+                    "media_type": loan.media_type,
+                    "due_date": loan.due_date.isoformat() if loan.due_date else None,
+                    "days_left": (
+                        (loan.due_date - today).days
+                        if loan.due_date is not None
+                        else None
+                    ),
+                    "renewable": loan.renewable,
+                    "record_id": loan.record_id,
+                }
+                for loan in self.coordinator.data.loans
+            ],
+        }
 
 
 class LibraryNextDueSensor(LibraryEntity):
@@ -165,6 +195,26 @@ class LibraryNextDueSensor(LibraryEntity):
     @property
     def native_value(self):
         return self.coordinator.data.next_due_date
+
+
+class LibraryDaysUntilDueSensor(LibraryEntity):
+    """Days remaining until the earliest loan due date (negative if overdue)."""
+
+    _attr_translation_key = "days_until_due"
+    _attr_native_unit_of_measurement = "Tage"
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_icon = "mdi:timer-sand"
+
+    def __init__(self, coordinator: LibraryCoordinator, entry: ConfigEntry) -> None:
+        super().__init__(coordinator, entry)
+        self._attr_unique_id = f"{entry.entry_id}_days_until_due"
+
+    @property
+    def native_value(self) -> int | None:
+        due = self.coordinator.data.next_due_date
+        if due is None:
+            return None
+        return (due - dt_util.now().date()).days
 
 
 class LibraryFeesSensor(LibraryEntity):
@@ -202,6 +252,7 @@ class LibraryReservationCountSensor(LibraryEntity):
 
     _attr_translation_key = "reservation_count"
     _attr_icon = "mdi:book-marker"
+    _attr_state_class = SensorStateClass.MEASUREMENT
 
     def __init__(self, coordinator: LibraryCoordinator, entry: ConfigEntry) -> None:
         super().__init__(coordinator, entry)
@@ -211,12 +262,32 @@ class LibraryReservationCountSensor(LibraryEntity):
     def native_value(self) -> int:
         return len(self.coordinator.data.reservations)
 
+    @property
+    def extra_state_attributes(self):
+        return {
+            "reservations": [
+                {
+                    "key": res.key,
+                    "title": res.title,
+                    "author": res.author,
+                    "ready": res.ready,
+                    "pickup_date": (
+                        res.pickup_date.isoformat() if res.pickup_date else None
+                    ),
+                    "pickup_library": res.pickup_library,
+                    "queue_number": res.queue_number,
+                }
+                for res in self.coordinator.data.reservations
+            ]
+        }
+
 
 class LibraryReadyReservationCountSensor(LibraryEntity):
     """Number of reservations ready for pickup."""
 
     _attr_translation_key = "ready_reservation_count"
     _attr_icon = "mdi:book-check"
+    _attr_state_class = SensorStateClass.MEASUREMENT
 
     def __init__(self, coordinator: LibraryCoordinator, entry: ConfigEntry) -> None:
         super().__init__(coordinator, entry)
@@ -275,10 +346,11 @@ class LibraryHistorySensor(LibraryEntity):
 
 
 class LibraryWishlistCountSensor(LibraryEntity):
-    """Number of media saved in the Axiell wishlist."""
+    """Number of media saved in the wishlist."""
 
     _attr_translation_key = "wishlist_count"
     _attr_icon = "mdi:bookmark-multiple"
+    _attr_state_class = SensorStateClass.MEASUREMENT
 
     def __init__(self, coordinator: LibraryCoordinator, entry: ConfigEntry) -> None:
         super().__init__(coordinator, entry)
@@ -288,12 +360,33 @@ class LibraryWishlistCountSensor(LibraryEntity):
     def native_value(self) -> int:
         return len(self.coordinator.data.wishlist)
 
+    @property
+    def extra_state_attributes(self):
+        return {
+            "items": [
+                {
+                    "key": item.key,
+                    "title": item.title,
+                    "author": item.author,
+                    "media_type": item.media_type,
+                    "available": item.available,
+                    "availability_text": item.availability_text,
+                    "holdings": [h.to_dict() for h in item.holdings],
+                    "cover_url": item.cover_url,
+                    "url": item.detail_url,
+                    "source": item.source,
+                }
+                for item in self.coordinator.data.wishlist
+            ]
+        }
+
 
 class LibraryWishlistAvailableCountSensor(LibraryEntity):
-    """Number of available media in the Axiell wishlist."""
+    """Number of available media in the wishlist."""
 
     _attr_translation_key = "wishlist_available_count"
     _attr_icon = "mdi:bookmark-check"
+    _attr_state_class = SensorStateClass.MEASUREMENT
 
     def __init__(self, coordinator: LibraryCoordinator, entry: ConfigEntry) -> None:
         super().__init__(coordinator, entry)
@@ -304,11 +397,37 @@ class LibraryWishlistAvailableCountSensor(LibraryEntity):
         return sum(item.available is True for item in self.coordinator.data.wishlist)
 
 
+class LibraryWatchlistCountSensor(LibraryEntity):
+    """Number of catalog hits across configured search watchlists."""
+
+    _attr_translation_key = "watchlist_count"
+    _attr_icon = "mdi:radar"
+    _attr_state_class = SensorStateClass.MEASUREMENT
+
+    def __init__(self, coordinator: LibraryCoordinator, entry: ConfigEntry) -> None:
+        super().__init__(coordinator, entry)
+        self._attr_unique_id = f"{entry.entry_id}_watchlist_count"
+
+    @property
+    def native_value(self) -> int:
+        return len(self.coordinator.data.watchlist_matches)
+
+    @property
+    def extra_state_attributes(self):
+        return {
+            "queries": self.coordinator.watchlist_queries,
+            "matches": [
+                match.to_dict() for match in self.coordinator.data.watchlist_matches[:25]
+            ],
+        }
+
+
 class LibraryLastSuccessfulUpdateSensor(LibraryEntity):
-    """Timestamp and parser summary for the last successful account refresh."""
+    """Diagnostic timestamp and parser summary for the last successful refresh."""
 
     _attr_translation_key = "last_successful_update"
     _attr_device_class = SensorDeviceClass.TIMESTAMP
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
     _attr_icon = "mdi:cloud-check"
 
     def __init__(self, coordinator: LibraryCoordinator, entry: ConfigEntry) -> None:
@@ -328,6 +447,7 @@ class LibraryLastSuccessfulUpdateSensor(LibraryEntity):
             "reservations": len(data.reservations),
             "history": len(data.history),
             "wishlist": len(data.wishlist),
+            "watchlist_matches": len(data.watchlist_matches),
         }
 
 
@@ -433,7 +553,7 @@ class LibraryReservationSensor(LibraryEntity):
 
 
 class LibraryWishlistItemSensor(LibraryEntity):
-    """Availability of one item saved in the Axiell wishlist."""
+    """Availability and branch holdings of one item saved in the wishlist."""
 
     _attr_icon = "mdi:bookmark-outline"
 
@@ -474,7 +594,10 @@ class LibraryWishlistItemSensor(LibraryEntity):
             "media_type": item.media_type,
             "record_id": item.record_id,
             "availability_text": item.availability_text,
+            "holdings": [holding.to_dict() for holding in item.holdings],
+            "cover_url": item.cover_url,
             "url": item.detail_url,
+            "source": item.source,
         }
 
     @property
