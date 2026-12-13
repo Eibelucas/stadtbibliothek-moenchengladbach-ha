@@ -1,4 +1,4 @@
-/* Stadtbibliothek Mönchengladbach Lovelace Card (v0.4.0) */
+/* Stadtbibliothek Mönchengladbach Lovelace Card (v0.4.2) */
 (() => {
   const CARD_TAG = "stadtbibliothek-moenchengladbach-card";
   const EDITOR_TAG = "stadtbibliothek-moenchengladbach-card-editor";
@@ -130,7 +130,15 @@
               st.entity_id.endsWith("letzter_erfolgreicher_abruf")
           )
         : null;
-      const stamp = updateEntity ? updateEntity.last_updated : null;
+      const demoEntity = hass?.states
+        ? Object.values(hass.states).find(
+            (st) =>
+              st.entity_id.startsWith("switch.") &&
+              st.entity_id.includes("stadtbibliothek") &&
+              st.entity_id.endsWith("demo_modus")
+          )
+        : null;
+      const stamp = `${updateEntity ? updateEntity.last_updated : ""}|${demoEntity ? demoEntity.state : ""}`;
 
       if (firstConnect) {
         this._lastUpdateStamp = stamp;
@@ -340,6 +348,28 @@
       this._render();
     }
 
+    async _toggleDemoMode(enabled) {
+      if (!this._hass || this._busyActions.has("demo")) return;
+      this._busyActions.add("demo");
+      this._render();
+      try {
+        this._data = await this._hass.callWS(
+          this._wsParams({ type: `${DOMAIN}/set_demo_mode`, enabled: Boolean(enabled) })
+        );
+        this._showToast(
+          enabled
+            ? "Offline-Demo-Modus aktiviert – alle Aktionen können gefahrlos getestet werden."
+            : "Demo-Modus beendet – Live-Daten werden geladen.",
+          "info"
+        );
+      } catch (err) {
+        this._showToast(err?.message || "Demo-Modus konnte nicht umgeschaltet werden.", "error");
+      } finally {
+        this._busyActions.delete("demo");
+        this._render();
+      }
+    }
+
     async _confirmReserve() {
       if (!this._confirmReserveItem || this._reserving) return;
       const item = this._confirmReserveItem;
@@ -350,6 +380,7 @@
           this._wsParams({
             type: `${DOMAIN}/reserve`,
             confirm: true,
+            title: item.title || null,
             detail_url: item.detail_url || null,
             record_id: item.record_id || null,
             pickup_branch: this._selectedPickupBranch || null,
@@ -444,6 +475,8 @@
 
       if (action === "refresh") {
         this._refreshAccount();
+      } else if (action === "toggle-demo") {
+        this._toggleDemoMode(!this._data?.demo_mode);
       } else if (action === "clear-search") {
         this._searchQuery = "";
         this._searchResult = null;
@@ -852,7 +885,11 @@
               </select>
             </label>
             <div class="modal-warning">
-              ⚠️ Mit der Bestätigung wird eine verbindliche Vorbestellung über dein Bibliothekskonto ausgelöst. Bitte beachte ggf. anfallende Vormerkgebühren der Stadtbibliothek Mönchengladbach.
+              ${
+                this._data?.demo_mode
+                  ? "🧪 Demo-Modus aktiv: Diese Vorbestellung wird nur lokal simuliert – es wird keine echte Buchung bei der Stadtbibliothek ausgelöst."
+                  : "⚠️ Mit der Bestätigung wird eine verbindliche Vorbestellung über dein Bibliothekskonto ausgelöst. Bitte beachte ggf. anfallende Vormerkgebühren der Stadtbibliothek Mönchengladbach."
+              }
             </div>
             <div class="modal-actions">
               <button type="button" class="btn-chip btn-chip-ghost" data-action="cancel-reserve" ${this._reserving ? "disabled" : ""}>
@@ -880,6 +917,9 @@
       const feesVal = Number.parseFloat(this._data?.fees || "0");
       const dueBadge = formatDaysBadge(this._data?.days_until_due);
       const updated = formatDateTimeDE(this._data?.last_successful_update);
+      const isDemo = Boolean(this._data?.demo_mode);
+      const isOffline = Boolean(this._data?.offline_mode) && !isDemo;
+      const demoBusy = this._busyActions.has("demo");
 
       const content = this._loading && !this._data
         ? `<div class="info-box">Bibliotheksdaten werden geladen…</div>`
@@ -948,6 +988,33 @@
             font-size: 0.78rem;
             color: var(--secondary-text-color);
             margin-top: 2px;
+          }
+          .header-actions {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            flex-shrink: 0;
+          }
+          .demo-banner, .offline-banner {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            padding: 9px 12px;
+            border-radius: 10px;
+            font-size: 0.8rem;
+            line-height: 1.35;
+            margin-bottom: 10px;
+          }
+          .demo-banner {
+            background: rgba(126, 87, 194, 0.16);
+            border: 1px solid rgba(126, 87, 194, 0.35);
+            color: var(--primary-text-color);
+          }
+          .offline-banner {
+            background: rgba(255, 152, 0, 0.15);
+            border: 1px solid rgba(255, 152, 0, 0.35);
+            color: var(--primary-text-color);
           }
           .icon-btn {
             border: 1px solid var(--divider-color, rgba(127,127,127,0.25));
@@ -1271,12 +1338,38 @@
           <div class="header">
             <div class="title-wrap">
               <div class="title">📚 ${escapeHtml(this._config.title)}</div>
-              ${updated ? `<div class="subtitle">Stand: ${escapeHtml(updated)}</div>` : ""}
+              ${
+                isDemo
+                  ? `<div class="subtitle">🧪 Offline-Demo-Modus aktiv</div>`
+                  : updated
+                    ? `<div class="subtitle">Stand: ${escapeHtml(updated)}${isOffline ? " · Offline-Cache" : ""}</div>`
+                    : isOffline
+                      ? `<div class="subtitle">Offline-Modus (Server nicht erreichbar)</div>`
+                      : ""
+              }
             </div>
-            <button type="button" class="icon-btn" data-action="refresh" ${this._refreshing ? "disabled" : ""}>
-              ${this._refreshing ? "Aktualisiert…" : "↻ Aktualisieren"}
-            </button>
+            <div class="header-actions">
+              <button type="button" class="icon-btn" data-action="toggle-demo" ${demoBusy ? "disabled" : ""}>
+                ${isDemo ? "Live" : "🧪 Demo"}
+              </button>
+              <button type="button" class="icon-btn" data-action="refresh" ${this._refreshing ? "disabled" : ""}>
+                ${this._refreshing ? "…" : "↻"}
+              </button>
+            </div>
           </div>
+          ${
+            isDemo
+              ? `<div class="demo-banner">
+                   <span>🧪 <strong>Demo-Modus aktiv:</strong> Ausleihen, Gebühren, Reservierungen &amp; Merkzettel sind Beispieldaten (interaktiv testbar). Die Katalogsuche nutzt echte Live-Daten!</span>
+                   <button type="button" class="btn-chip" data-action="toggle-demo" ${demoBusy ? "disabled" : ""}>Beenden</button>
+                 </div>`
+              : isOffline
+                ? `<div class="offline-banner">
+                     <span>⚠️ <strong>Login-Server gerade offline</strong> (z. B. nächtliche Wartung). Zwischengespeicherte Daten &amp; öffentliche Katalogsuche bleiben nutzbar.</span>
+                     <button type="button" class="btn-chip" data-action="toggle-demo" ${demoBusy ? "disabled" : ""}>🧪 Demo testen</button>
+                   </div>`
+                : ""
+          }
           ${this._toast ? `<div class="toast toast-${escapeHtml(this._toast.type)}">${escapeHtml(this._toast.message)}</div>` : ""}
           ${
             this._config.show_search !== false

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal
 import logging
 from pathlib import Path
@@ -10,16 +10,23 @@ from typing import Any
 
 from homeassistant.components import persistent_notification
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
+from homeassistant.const import CONF_PASSWORD, CONF_USERNAME, EVENT_HOMEASSISTANT_STARTED
 from homeassistant.core import (
     HomeAssistant,
     ServiceCall,
     SupportsResponse,
     callback,
 )
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import (
+    ConfigEntryAuthFailed,
+    ConfigEntryNotReady,
+    HomeAssistantError,
+)
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
-from homeassistant.helpers.event import async_track_time_change
+from homeassistant.helpers.event import (
+    async_track_time_change,
+    async_track_time_interval,
+)
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 import voluptuous as vol
@@ -66,37 +73,82 @@ def _parse_daily_time(raw: Any) -> tuple[int, int]:
     return DAILY_UPDATE_HOUR, 0
 
 
-async def _async_register_frontend(hass: HomeAssistant) -> None:
-    """Serve and auto-register the bundled Lovelace card JS resource."""
-    flag = f"{DOMAIN}_frontend_registered"
-    if hass.data.get(flag):
+async def _async_register_lovelace_resource(hass: HomeAssistant) -> None:
+    """Safely add or update the bundled card in Lovelace storage resources."""
+    target_url = f"{FRONTEND_SCRIPT_URL}?v={FRONTEND_CARD_VERSION}"
+    lovelace = hass.data.get("lovelace")
+    resources = (
+        getattr(lovelace, "resources", None)
+        if lovelace is not None and not isinstance(lovelace, dict)
+        else (lovelace.get("resources") if isinstance(lovelace, dict) else None)
+    )
+    if resources is not None and hasattr(resources, "async_create_item"):
+        # Critical guard: ResourceStorageCollection is lazy-loaded; always load
+        # before reading/mutating so existing user resources are never wiped.
+        if hasattr(resources, "loaded") and not resources.loaded:
+            await resources.async_load()
+        existing_items = list(resources.async_items())
+        for item in existing_items:
+            url = str(item.get("url", ""))
+            if url == target_url:
+                return
+            if url.startswith(FRONTEND_SCRIPT_URL):
+                await resources.async_update_item(
+                    item["id"],
+                    {"res_type": "module", "url": target_url},
+                )
+                return
+        await resources.async_create_item(
+            {"res_type": "module", "url": target_url}
+        )
         return
+
+    try:
+        from homeassistant.components.frontend import add_extra_js_url
+    except ImportError:
+        return
+    add_extra_js_url(hass, target_url)
+
+
+async def _async_register_frontend(hass: HomeAssistant) -> None:
+    """Serve the bundled Lovelace card and register it cleanly with Lovelace."""
+    static_flag = f"{DOMAIN}_static_registered"
     card_path = (
         Path(__file__).parent / "frontend" / "stadtbibliothek-moenchengladbach-card.js"
     )
     if not card_path.is_file():
         return
-    try:
-        from homeassistant.components.http import StaticPathConfig
-    except ImportError:
+
+    if not hass.data.get(static_flag):
+        try:
+            from homeassistant.components.http import StaticPathConfig
+        except ImportError:
+            return
+        if getattr(hass, "http", None) is not None:
+            await hass.http.async_register_static_paths(
+                [
+                    StaticPathConfig(
+                        FRONTEND_SCRIPT_URL,
+                        str(card_path),
+                        cache_headers=False,
+                    )
+                ]
+            )
+            hass.data[static_flag] = True
+
+    resource_flag = f"{DOMAIN}_resource_registered"
+    if hass.data.get(resource_flag):
         return
-    if getattr(hass, "http", None) is not None:
-        await hass.http.async_register_static_paths(
-            [
-                StaticPathConfig(
-                    FRONTEND_SCRIPT_URL,
-                    str(card_path),
-                    cache_headers=False,
-                )
-            ]
-        )
-    try:
-        from homeassistant.components.frontend import add_extra_js_url
-    except ImportError:
-        pass
-    else:
-        add_extra_js_url(hass, f"{FRONTEND_SCRIPT_URL}?v={FRONTEND_CARD_VERSION}")
-    hass.data[flag] = True
+    hass.data[resource_flag] = True
+
+    if getattr(hass, "is_running", True):
+        await _async_register_lovelace_resource(hass)
+    elif getattr(hass, "bus", None) is not None:
+
+        async def _on_ha_started(_event: Any) -> None:
+            await _async_register_lovelace_resource(hass)
+
+        hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STARTED, _on_ha_started)
 
 
 def _resolve_coordinator(
@@ -125,7 +177,7 @@ def _async_register_services(hass: HomeAssistant) -> None:
     async def handle_search_catalog(call: ServiceCall) -> dict[str, Any]:
         coordinator = _resolve_coordinator(hass, call.data.get("entry_id"))
         try:
-            result = await coordinator.client.async_search_catalog(
+            result = await coordinator.async_search_catalog(
                 call.data["query"],
                 limit=call.data.get("limit", 10),
                 include_holdings=call.data.get("include_holdings", True),
@@ -158,8 +210,7 @@ def _async_register_services(hass: HomeAssistant) -> None:
     async def handle_renew_loan(call: ServiceCall) -> None:
         coordinator = _resolve_coordinator(hass, call.data.get("entry_id"))
         try:
-            await coordinator.client.async_renew_loan(call.data["loan_key"])
-            await coordinator.async_request_refresh()
+            await coordinator.async_renew_loan(call.data["loan_key"])
         except LibraryError as err:
             raise HomeAssistantError(str(err)) from err
 
@@ -300,8 +351,21 @@ def _async_register_services(hass: HomeAssistant) -> None:
     )
 
 
+async def async_setup(hass: HomeAssistant, config: dict[str, Any]) -> bool:
+    """Register frontend card, WebSocket API and services at integration load."""
+    await _async_register_frontend(hass)
+    try:
+        from .websocket_api import async_register_websocket_commands
+    except ImportError:
+        pass
+    else:
+        async_register_websocket_commands(hass)
+    _async_register_services(hass)
+    return True
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    """Set up the integration from a config entry."""
+    """Set up the integration from a config entry with graceful offline fallback."""
     await _async_register_frontend(hass)
     try:
         from .websocket_api import async_register_websocket_commands
@@ -322,6 +386,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     await coordinator.async_load_local_wishlist()
     try:
         await coordinator.async_config_entry_first_refresh()
+    except ConfigEntryAuthFailed:
+        await client.async_close()
+        raise
+    except ConfigEntryNotReady as err:
+        _LOGGER.warning(
+            "Starte Stadtbibliothek im Offline-/Cache-Modus, da der Server "
+            "aktuell nicht erreichbar ist: %s",
+            err,
+        )
+        coordinator.async_apply_offline_fallback(str(err))
     except Exception:
         await client.async_close()
         raise
@@ -390,7 +464,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     @callback
     def update_reminders() -> None:
         """Create notifications and events for loans near their due date."""
-        if coordinator.data is None:
+        if coordinator.data is None or coordinator.demo_mode:
             return
         reminder_days = int(
             entry.options.get(CONF_REMINDER_DAYS, DEFAULT_REMINDER_DAYS)
@@ -446,10 +520,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     def update_account_notifications() -> None:
         """Notify on wishlist availability, ready reservations, fees, watchlists & auto-renew."""
         nonlocal last_fees
-        if coordinator.data is None:
+        if coordinator.data is None or coordinator.demo_mode:
             return
 
-        # 1. Wishlist availability
         current_keys: set[str] = set()
         for item in coordinator.data.wishlist:
             current_keys.add(item.key)
@@ -481,7 +554,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         for removed_key in set(wishlist_states) - current_keys:
             wishlist_states.pop(removed_key, None)
 
-        # 2. Reservations ready for pickup
         current_ready = {
             res.key for res in coordinator.data.reservations if res.ready
         }
@@ -517,7 +589,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         ready_reservation_keys.clear()
         ready_reservation_keys.update(current_ready)
 
-        # 3. Fee increases
         current_fees_str = f"{coordinator.data.fees:.2f}"
         if last_fees is not None and current_fees_str != last_fees:
             prev_val = Decimal(last_fees)
@@ -541,7 +612,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             )
         last_fees = current_fees_str
 
-        # 4. Search watchlist newly discovered items
         current_watch_keys = {
             f"{m.query.casefold()}::{m.key}"
             for m in coordinator.data.watchlist_matches
@@ -564,7 +634,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                     fire_event(EVENT_WATCHLIST_NEW_ITEM, match.to_dict())
         watchlist_seen_keys.update(current_watch_keys)
 
-        # 5. Auto-renewals notice
         if coordinator.last_auto_renewed:
             titles = ", ".join(item["title"] for item in coordinator.last_auto_renewed)
             message = f"Automatisch verlängert: {titles}"
@@ -601,6 +670,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 second=0,
             )
         )
+
+    async def async_offline_retry(_now: datetime) -> None:
+        """Retry connecting every 10 minutes while in offline cache mode."""
+        if coordinator.offline_mode and not coordinator.demo_mode:
+            await coordinator.async_request_refresh()
+
+    entry.async_on_unload(
+        async_track_time_interval(hass, async_offline_retry, timedelta(minutes=10))
+    )
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True

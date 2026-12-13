@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.4.2 - 2026-12-13
+
+### Hinzugefügt
+
+- **Offline-Cache & ausfallsicherer Start:** Speichert den letzten erfolgreichen
+  Kontostand lokal. Selbst wenn der Login-Server der Stadtbibliothek nachts ein
+  `504 Gateway Timeout` liefert, startet die Integration vollständig (inkl.
+  Dashboard-Karte & öffentlicher Katalogsuche) und synchronisiert alle 10 Minuten
+  automatisch nach.
+- **Interaktiver Offline-Demo-Modus:** Per 1-Klick-Button direkt in der
+  Dashboard-Karte, über den neuen Schalter `Demo-Modus` (`switch`) oder in den
+  Integrationsoptionen aktivierbar. Alle Funktionen (Ausleihen, Verlängern,
+  Gebühren, Reservierungen, Merkzettel/To-Do-Liste, Vorbestellen mit
+  Bestätigungsdialog) lassen sich gefahrlos testen, während die Katalogsuche
+  echte Live-Daten aus Mönchengladbach nutzt.
+
+### Behoben
+
+- Dashboard-Karte (`custom:stadtbibliothek-moenchengladbach-card`) wird nun
+  sauber in Home Assistants Lovelace-Ressourcen (Storage-Modus, inkl.
+  Lazy-Load-Schutz) eingetragen, sodass sie zuverlässig im Dialog
+  **Karte hinzufügen** erscheint.
+
 ## 0.4.1 - 2026-12-13
 
 ### Behoben

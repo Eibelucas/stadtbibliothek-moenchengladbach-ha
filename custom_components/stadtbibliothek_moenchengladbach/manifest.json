@@ -2,7 +2,8 @@
   "domain": "stadtbibliothek_moenchengladbach",
   "name": "Stadtbibliothek Mönchengladbach",
   "after_dependencies": [
-    "frontend"
+    "frontend",
+    "lovelace"
   ],
   "categories": [
     "productivity_information.calendars_todos"
@@ -22,5 +23,5 @@
   "requirements": [
     "beautifulsoup4>=4.13.3"
   ],
-  "version": "0.4.1"
+  "version": "0.4.2"
 }

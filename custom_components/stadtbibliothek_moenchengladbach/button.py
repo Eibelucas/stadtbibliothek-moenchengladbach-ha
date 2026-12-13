@@ -155,10 +155,9 @@ class LibraryRenewButton(CoordinatorEntity[LibraryCoordinator], ButtonEntity):
         if self._loan is None or not self._loan.renewable:
             raise HomeAssistantError("Dieses Medium kann nicht verlängert werden")
         try:
-            await self.coordinator.client.async_renew_loan(self._loan_key)
+            await self.coordinator.async_renew_loan(self._loan_key)
         except LibraryError as err:
             raise HomeAssistantError(str(err)) from err
-        await self.coordinator.async_request_refresh()
 
     @property
     def _loan(self) -> LibraryLoan | None:

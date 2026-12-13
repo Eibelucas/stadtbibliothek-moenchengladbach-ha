@@ -17,6 +17,7 @@ CONF_NOTIFY_SERVICE = "notify_service"
 CONF_AUTO_RENEW = "auto_renew"
 CONF_AUTO_RENEW_DAYS = "auto_renew_days"
 CONF_WATCHLIST_QUERIES = "watchlist_queries"
+CONF_DEMO_MODE = "demo_mode"
 
 UPDATE_HOURLY = "hourly"
 UPDATE_INTERVAL = "interval"
@@ -28,6 +29,7 @@ DEFAULT_DAILY_UPDATE_TIME = "23:00"
 DEFAULT_REMINDER_DAYS = 3
 DEFAULT_AUTO_RENEW = False
 DEFAULT_AUTO_RENEW_DAYS = 1
+DEFAULT_DEMO_MODE = False
 DEFAULT_PICKUP_BRANCH = "Zentralbibliothek Carl Brandts Haus"
 
 HOURLY_INTERVAL = timedelta(hours=1)
@@ -43,7 +45,7 @@ EVENT_FEE_CHANGED = f"{DOMAIN}_fee_changed"
 EVENT_WATCHLIST_NEW_ITEM = f"{DOMAIN}_watchlist_new_item"
 
 FRONTEND_SCRIPT_URL = f"/{DOMAIN}/stadtbibliothek-moenchengladbach-card.js"
-FRONTEND_CARD_VERSION = "0.4.1"
+FRONTEND_CARD_VERSION = "0.4.2"
 
 DEFAULT_REQUEST_HEADERS = {
     "User-Agent": (
@@ -73,4 +75,4 @@ LIBRARY_BRANCH_MARKERS = {
     "Schul- und Stadtteilbibliothek Giesenkirchen": ("giesenkirchen",),
 }
 
-PLATFORMS = ["binary_sensor", "button", "calendar", "sensor", "todo"]
+PLATFORMS = ["binary_sensor", "button", "calendar", "sensor", "switch", "todo"]

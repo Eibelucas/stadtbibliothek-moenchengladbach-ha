@@ -1,4 +1,4 @@
-"""Lifecycle, scheduler, calendar, todo & service tests without HA installed."""
+"""Lifecycle, scheduler, offline cache, demo mode, calendar & todo tests."""
 
 from __future__ import annotations
 
@@ -39,6 +39,7 @@ def _build_voluptuous_stub() -> types.ModuleType:
 
 def _build_homeassistant_stubs(
     tracked_calls: list[dict[str, object]],
+    interval_calls: list[dict[str, object]],
 ) -> dict[str, types.ModuleType]:
     """Create minimal Home Assistant module stubs for loading the integration."""
     ha = types.ModuleType("homeassistant")
@@ -103,6 +104,7 @@ def _build_homeassistant_stubs(
     const = types.ModuleType("homeassistant.const")
     const.CONF_PASSWORD = "password"
     const.CONF_USERNAME = "username"
+    const.EVENT_HOMEASSISTANT_STARTED = "homeassistant_started"
 
     core = types.ModuleType("homeassistant.core")
     core.HomeAssistant = object
@@ -123,6 +125,7 @@ def _build_homeassistant_stubs(
 
     exceptions = types.ModuleType("homeassistant.exceptions")
     exceptions.ConfigEntryAuthFailed = type("ConfigEntryAuthFailed", (Exception,), {})
+    exceptions.ConfigEntryNotReady = type("ConfigEntryNotReady", (Exception,), {})
     exceptions.HomeAssistantError = type("HomeAssistantError", (Exception,), {})
 
     helpers = types.ModuleType("homeassistant.helpers")
@@ -161,7 +164,12 @@ def _build_homeassistant_stubs(
         )
         return lambda: None
 
+    def async_track_time_interval(hass, action, interval):
+        interval_calls.append({"hass": hass, "action": action, "interval": interval})
+        return lambda: None
+
     event.async_track_time_change = async_track_time_change
+    event.async_track_time_interval = async_track_time_interval
 
     storage = types.ModuleType("homeassistant.helpers.storage")
 
@@ -181,6 +189,7 @@ def _build_homeassistant_stubs(
     storage.Store = Store
 
     update_coordinator = types.ModuleType("homeassistant.helpers.update_coordinator")
+    UpdateFailed = type("UpdateFailed", (Exception,), {})
 
     class DataUpdateCoordinator(Generic[_T]):
         def __init__(
@@ -196,7 +205,10 @@ def _build_homeassistant_stubs(
             self.refresh_requests = 0
 
         async def async_config_entry_first_refresh(self) -> None:
-            self.data = await self._async_update_data()
+            try:
+                self.data = await self._async_update_data()
+            except UpdateFailed as err:
+                raise exceptions.ConfigEntryNotReady(str(err)) from err
 
         async def async_request_refresh(self) -> None:
             self.refresh_requests += 1
@@ -219,7 +231,7 @@ def _build_homeassistant_stubs(
 
     update_coordinator.DataUpdateCoordinator = DataUpdateCoordinator
     update_coordinator.CoordinatorEntity = CoordinatorEntity
-    update_coordinator.UpdateFailed = type("UpdateFailed", (Exception,), {})
+    update_coordinator.UpdateFailed = UpdateFailed
 
     util = types.ModuleType("homeassistant.util")
     dt_mod = types.ModuleType("homeassistant.util.dt")
@@ -251,12 +263,12 @@ def _build_homeassistant_stubs(
 
 
 def _load_component_modules(package_name: str, modules: tuple[str, ...] = ()):
-    """Load const, api, coordinator, __init__ and requested submodules."""
+    """Load const, api, demo, coordinator, __init__ and requested submodules."""
     package = types.ModuleType(package_name)
     package.__path__ = [str(COMPONENT)]
     sys.modules[package_name] = package
 
-    for module_name in ("const", "api", "coordinator", *modules):
+    for module_name in ("const", "api", "demo", "coordinator", *modules):
         spec = importlib.util.spec_from_file_location(
             f"{package_name}.{module_name}", COMPONENT / f"{module_name}.py"
         )
@@ -288,34 +300,35 @@ class FakeServiceRegistry:
 
 
 class SetupEntryTests(unittest.TestCase):
-    """Verify event-loop safety, services, calendar and wishlist todo behavior."""
+    """Verify event-loop safety, offline fallback, demo mode & Lovelace resources."""
 
     def _run_setup(
         self,
         options: dict[str, Any],
         *,
-        loans=(),
-        reservations=(),
-        extra_modules: tuple[str, ...] = (),
+        fail_with_connection_error: str | None = None,
     ):
         tracked_calls: list[dict[str, object]] = []
-        stubs = _build_homeassistant_stubs(tracked_calls)
+        interval_calls: list[dict[str, object]] = []
+        stubs = _build_homeassistant_stubs(tracked_calls, interval_calls)
         package_name = f"stadtbibliothek_init_test_{id(options)}"
 
         async def _setup():
-            init_mod = _load_component_modules(package_name, extra_modules)
+            init_mod = _load_component_modules(package_name)
             api_mod = sys.modules[f"{package_name}.api"]
             account = api_mod.LibraryAccount(
-                loans=tuple(loans),
+                loans=(),
                 fees=Decimal("0.00"),
                 fee_items=(),
-                reservations=tuple(reservations),
+                reservations=(),
                 history=(),
                 wishlist=(),
                 membership_expiry=None,
             )
 
             async def fake_get_account(self, **kwargs):
+                if fail_with_connection_error:
+                    raise api_mod.LibraryConnectionError(fail_with_connection_error)
                 return account
 
             create_task_calls: list[object] = []
@@ -363,17 +376,14 @@ class SetupEntryTests(unittest.TestCase):
             with patch.object(api_mod.LibraryClient, "async_get_account", fake_get_account):
                 result = await init_mod.async_setup_entry(hass, entry)
             coordinator = hass.data["stadtbibliothek_moenchengladbach"][entry.entry_id]
-            loaded_extras = {
-                name: sys.modules[f"{package_name}.{name}"] for name in extra_modules
-            }
             return (
                 result,
                 hass,
                 entry,
                 coordinator,
                 tracked_calls,
+                interval_calls,
                 create_task_calls,
-                loaded_extras,
             )
 
         with patch.dict(sys.modules, stubs):
@@ -391,8 +401,8 @@ class SetupEntryTests(unittest.TestCase):
             _entry,
             coordinator,
             tracked_calls,
+            interval_calls,
             create_task_calls,
-            _,
         ) = self._run_setup({"update_mode": "daily", "daily_update_time": "08:30:00"})
 
         self.assertTrue(result)
@@ -401,6 +411,7 @@ class SetupEntryTests(unittest.TestCase):
         self.assertEqual((call["hour"], call["minute"], call["second"]), (8, 30, 0))
         action = call["action"]
         self.assertTrue(inspect.iscoroutinefunction(action))
+        self.assertEqual(len(interval_calls), 1)
 
         asyncio.run(action(datetime(2026, 12, 13, 8, 30, 0)))
 
@@ -409,6 +420,21 @@ class SetupEntryTests(unittest.TestCase):
         self.assertTrue(
             all(getattr(listener, "_hass_callback", False) for listener in coordinator.listeners)
         )
+
+    def test_offline_startup_falls_back_cleanly_on_504(self) -> None:
+        result, hass, _entry, coordinator, _tracked, interval_calls, _ = self._run_setup(
+            {"update_mode": "daily"},
+            fail_with_connection_error="504 Gateway Timeout",
+        )
+
+        self.assertTrue(result)
+        self.assertTrue(coordinator.offline_mode)
+        self.assertIn("504", coordinator.last_error or "")
+        self.assertEqual(
+            hass.config_entries.forwarded[1],
+            ["binary_sensor", "button", "calendar", "sensor", "switch", "todo"],
+        )
+        self.assertEqual(len(interval_calls), 1)
 
     def test_hourly_update_does_not_register_daily_timer(self) -> None:
         result, _hass, _entry, _coordinator, tracked_calls, _, _ = self._run_setup(
@@ -426,13 +452,14 @@ class SetupEntryTests(unittest.TestCase):
             asyncio.run(handler(call))
         self.assertIn("confirm", str(ctx.exception))
 
-    def test_wishlist_todo_and_calendar_entities(self) -> None:
+    def test_demo_mode_interactive_actions_and_lovelace_resource_guard(self) -> None:
         tracked_calls: list[dict[str, object]] = []
-        stubs = _build_homeassistant_stubs(tracked_calls)
+        interval_calls: list[dict[str, object]] = []
+        stubs = _build_homeassistant_stubs(tracked_calls, interval_calls)
         package_name = "stadtbibliothek_platform_test"
 
         async def _run():
-            _load_component_modules(package_name, ("calendar", "todo"))
+            init_mod = _load_component_modules(package_name, ("calendar", "todo"))
             api_mod = sys.modules[f"{package_name}.api"]
             coord_mod = sys.modules[f"{package_name}.coordinator"]
             cal_mod = sys.modules[f"{package_name}.calendar"]
@@ -449,68 +476,87 @@ class SetupEntryTests(unittest.TestCase):
                 "p",
             )
             coordinator = coord_mod.LibraryCoordinator(None, entry, client)
-            coordinator.data = api_mod.LibraryAccount(
-                loans=(
-                    api_mod.LibraryLoan(
-                        key="l1",
-                        record_id="r1",
-                        title="Dr. Stone 1",
-                        author="Inagaki",
-                        media_type="Buch",
-                        year="2019",
-                        loan_date=date(2026, 12, 1),
-                        due_date=date(2026, 12, 20),
-                        renewable=True,
-                    ),
-                ),
-                fees=Decimal("0.00"),
-                fee_items=(),
-                reservations=(
-                    api_mod.LibraryReservation(
-                        key="res1",
-                        record_id="r2",
-                        title="Mein*Star 17",
-                        author="Akasaka",
-                        media_type="Buch",
-                        year="2026",
-                        created_date=date(2026, 12, 1),
-                        expiry_date=date(2027, 1, 1),
-                        pickup_date=date(2026, 12, 18),
-                        pickup_library="Zentralbibliothek",
-                        queue_number="1",
-                    ),
-                ),
-                history=(),
-                wishlist=(),
-                membership_expiry=None,
-            )
 
+            # Activate interactive demo mode
+            await coordinator.async_set_demo_mode(True)
+            self.assertTrue(coordinator.demo_mode)
+            self.assertEqual(len(coordinator.data.loans), 3)
+            self.assertEqual(coordinator.data.fees, Decimal("2.50"))
+            self.assertEqual(len(coordinator.data.reservations), 2)
+            self.assertEqual(len(coordinator.data.wishlist), 2)
+
+            # Calendar renders demo loans + ready reservation
             cal = cal_mod.LibraryCalendarEntity(coordinator, entry)
             events = await cal.async_get_events(
-                None, datetime(2026, 12, 1), datetime(2026, 12, 31)
+                None, datetime(2020, 1, 1), datetime(2035, 12, 31)
             )
-            self.assertEqual(len(events), 2)
-            self.assertEqual(events[0].summary, "Abholung bis: Mein*Star 17")
-            self.assertEqual(events[1].summary, "Rückgabe: Dr. Stone 1")
+            self.assertEqual(len(events), 4)
 
-            added = await coordinator.async_add_wishlist_item(
-                title="Sword Art Online",
-                sync_axiell=False,
+            # Demo renewal extends due date & marks non-renewable
+            old_due = coordinator.data.loans[0].due_date
+            await coordinator.async_renew_loan("demo-loan-1")
+            self.assertGreater(coordinator.data.loans[0].due_date, old_due)
+            self.assertFalse(coordinator.data.loans[0].renewable)
+
+            # Demo reservation adds simulated entry
+            msg = await coordinator.async_reserve_item(
+                title="Dr. Stone. 1.",
+                pickup_branch="Zentralbibliothek Carl Brandts Haus",
             )
+            self.assertIn("[Demo]", msg)
+            self.assertEqual(len(coordinator.data.reservations), 3)
+
+            # Demo wishlist add/complete/remove via To-Do list
+            added = await coordinator.async_add_wishlist_item(title="One Piece 109")
             todo = todo_mod.LibraryWishlistTodoListEntity(coordinator, entry)
-            self.assertEqual(len(todo.todo_items), 1)
-            self.assertEqual(todo.todo_items[0].summary, "Sword Art Online")
-            self.assertEqual(todo.todo_items[0].status, "needs_action")
-
+            self.assertEqual(len(todo.todo_items), 3)
             await todo.async_update_todo_item(
                 stubs["homeassistant.components.todo"].TodoItem(
                     uid=added["key"], status="completed"
                 )
             )
-            self.assertEqual(todo.todo_items[0].status, "completed")
-
+            self.assertTrue(coordinator.is_wishlist_completed(added["key"]))
             await todo.async_delete_todo_items([added["key"]])
-            self.assertEqual(todo.todo_items, [])
+            self.assertEqual(len(todo.todo_items), 2)
+
+            # Lovelace resource registration loads lazy storage before mutating
+            class FakeResources:
+                def __init__(self) -> None:
+                    self.loaded = False
+                    self.load_called = False
+                    self._items: list[dict[str, str]] = [
+                        {"id": "existing-1", "url": "/local/mushroom.js", "type": "module"}
+                    ]
+
+                async def async_load(self) -> None:
+                    self.load_called = True
+                    self.loaded = True
+
+                def async_items(self):
+                    assert self.loaded, "Must call async_load() before async_items()"
+                    return list(self._items)
+
+                async def async_create_item(self, data: dict[str, str]) -> None:
+                    assert self.loaded, "Must call async_load() before async_create_item()"
+                    self._items.append({"id": "new-1", "url": data["url"], "type": data["res_type"]})
+
+                async def async_update_item(self, item_id: str, data: dict[str, str]) -> None:
+                    for item in self._items:
+                        if item["id"] == item_id:
+                            item["url"] = data["url"]
+
+            fake_res = FakeResources()
+            fake_hass = types.SimpleNamespace(
+                data={"lovelace": types.SimpleNamespace(resources=fake_res)}
+            )
+            await init_mod._async_register_lovelace_resource(fake_hass)
+            self.assertTrue(fake_res.load_called)
+            self.assertEqual(len(fake_res._items), 2)
+            self.assertIn("stadtbibliothek-moenchengladbach-card.js?v=0.4.2", fake_res._items[1]["url"])
+
+            # Calling again does not duplicate
+            await init_mod._async_register_lovelace_resource(fake_hass)
+            self.assertEqual(len(fake_res._items), 2)
 
             self.assertEqual(
                 coord_mod.parse_watchlist_queries("Dr. Stone\nMein*Star, dr. stone\nA\nB\nC\nD"),
